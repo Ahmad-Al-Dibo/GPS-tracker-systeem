@@ -3,6 +3,11 @@
 // Personen-pagina: lijst, toevoegen, bewerken, verwijderen
 import { useCallback, useEffect, useState } from "react";
 import { ErrorBanner } from "@/components/ui";
+import {
+  CategoryBadges,
+  EntityCategoryControls,
+  type EntityCategory,
+} from "@/components/entity-category-controls";
 import { DocumentList, FileUploader, useDocuments, usePhotoMap } from "@/components/upload";
 import { apiRequest, jsonRequest } from "@/lib/http";
 
@@ -16,6 +21,7 @@ type Person = {
   zipcode: string | null;
   city: string | null;
   notes: string | null;
+  categories: EntityCategory[];
   vehicles: { id: string; displayName: string; licensePlate: string | null }[];
 };
 
@@ -33,6 +39,8 @@ const EMPTY: Partial<Person> = {
 export default function PersonsPage() {
   const [persons, setPersons] = useState<Person[]>([]);
   const [search, setSearch] = useState("");
+  const [categoryFilterId, setCategoryFilterId] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<Person | "new" | null>(null);
   const [form, setForm] = useState(EMPTY);
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +94,35 @@ export default function PersonsPage() {
       p.name.toLowerCase().includes(search.toLowerCase()) ||
       (p.email ?? "").toLowerCase().includes(search.toLowerCase()) ||
       (p.city ?? "").toLowerCase().includes(search.toLowerCase())
+  ).filter((p) =>
+    !categoryFilterId || p.categories.some((category) => category.id === categoryFilterId)
   );
+
+  function changeCategoryFilter(id: string) {
+    setCategoryFilterId(id);
+    setSelectedIds(new Set());
+  }
+
+  function togglePerson(id: string) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleVisiblePersons() {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      const allSelected = filtered.length > 0 && filtered.every((person) => next.has(person.id));
+      for (const person of filtered) {
+        if (allSelected) next.delete(person.id);
+        else next.add(person.id);
+      }
+      return next;
+    });
+  }
 
   // Eén batch-query voor de avatar-foto's in de tabel.
   const photoMap = usePhotoMap("person", filtered.map((p) => p.id).join(","));
@@ -115,6 +151,16 @@ export default function PersonsPage() {
       </div>
 
       <ErrorBanner>{error}</ErrorBanner>
+
+      <EntityCategoryControls
+        scope="person"
+        selectedItems={[...selectedIds].map((id) => ({ id }))}
+        filterCategoryId={categoryFilterId}
+        onFilterChange={changeCategoryFilter}
+        onItemsChanged={() => void load()}
+        onSelectionClear={() => setSelectedIds(new Set())}
+        onError={setError}
+      />
 
       {/* Formulier */}
       {editing && (
@@ -182,6 +228,14 @@ export default function PersonsPage() {
           <table className="w-full text-sm">
             <thead className="bg-white text-left text-xs text-slate-400">
               <tr>
+                <th className="px-4 py-3">
+                  <input
+                    type="checkbox"
+                    checked={filtered.length > 0 && filtered.every((person) => selectedIds.has(person.id))}
+                    onChange={toggleVisiblePersons}
+                    aria-label="Alle zichtbare personen selecteren"
+                  />
+                </th>
                 <th className="px-4 py-3">Naam</th>
                 <th className="hidden px-4 py-3 sm:table-cell">E-mail</th>
                 <th className="hidden px-4 py-3 sm:table-cell">Telefoon</th>
@@ -193,6 +247,14 @@ export default function PersonsPage() {
             <tbody>
               {filtered.map((p) => (
                 <tr key={p.id} className="border-t border-slate-200 hover:bg-white/40">
+                  <td className="px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(p.id)}
+                      onChange={() => togglePerson(p.id)}
+                      aria-label={`${p.name} selecteren`}
+                    />
+                  </td>
                   <td className="px-4 py-3 font-medium">
                     <span className="flex items-center gap-2">
                       {photoMap[p.id] ? (
@@ -208,6 +270,7 @@ export default function PersonsPage() {
                         </span>
                       )}
                       {p.name}
+                      <CategoryBadges categories={p.categories} />
                     </span>
                   </td>
                   <td className="hidden px-4 py-3 text-slate-400 sm:table-cell">

@@ -4,6 +4,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ErrorBanner } from "@/components/ui";
+import {
+  CategoryBadges,
+  EntityCategoryControls,
+  type EntityCategory,
+} from "@/components/entity-category-controls";
 import { apiRequest, jsonRequest } from "@/lib/http";
 
 type Vehicle = {
@@ -26,6 +31,11 @@ type Vehicle = {
   longitude: number | null;
   speedKmh: number | null;
   receivedAt: string;
+  // Afgeleide staat (serverzijde berekend via lib/tracking-state).
+  status?: string;
+  statusLabel?: string | null;
+  moving?: boolean;
+  categories: EntityCategory[];
   persons: { id: string; name: string }[];
 };
 
@@ -33,6 +43,8 @@ export default function VehiclesPage() {
   const router = useRouter();
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [search, setSearch] = useState("");
+  const [categoryFilterId, setCategoryFilterId] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
@@ -80,9 +92,40 @@ export default function VehiclesPage() {
       v.displayName.toLowerCase().includes(search.toLowerCase()) ||
       (v.licensePlate ?? "").toLowerCase().includes(search.toLowerCase()) ||
       (v.brand ?? "").toLowerCase().includes(search.toLowerCase())
+  ).filter((v) =>
+    !categoryFilterId || v.categories.some((category) => category.id === categoryFilterId)
   );
 
-  const isOnline = (r: string) => Date.now() - new Date(r).getTime() < 120_000;
+  function changeCategoryFilter(id: string) {
+    setCategoryFilterId(id);
+    setSelectedIds(new Set());
+  }
+
+  function toggleVehicle(id: string) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleVisibleVehicles() {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      const allSelected = filtered.length > 0 && filtered.every((vehicle) => next.has(vehicle.id));
+      for (const vehicle of filtered) {
+        if (allSelected) next.delete(vehicle.id);
+        else next.add(vehicle.id);
+      }
+      return next;
+    });
+  }
+
+  // Status komt van de API (lib/tracking-state); fallback op leeftijd voor
+  // oude responses zonder statusveld.
+  const isOnline = (v: Vehicle) =>
+    v.status != null ? v.status === "online" : Date.now() - new Date(v.receivedAt).getTime() < 120_000;
 
   return (
     <div className="p-4 lg:p-6">
@@ -110,6 +153,16 @@ export default function VehiclesPage() {
       {error && (
         <ErrorBanner>{error}</ErrorBanner>
       )}
+
+      <EntityCategoryControls
+        scope="vehicle"
+        selectedItems={[...selectedIds].map((id) => ({ id }))}
+        filterCategoryId={categoryFilterId}
+        onFilterChange={changeCategoryFilter}
+        onItemsChanged={() => void load()}
+        onSelectionClear={() => setSelectedIds(new Set())}
+        onError={setError}
+      />
 
       {/* Formulier */}
       {showForm && (
@@ -186,6 +239,14 @@ export default function VehiclesPage() {
           <table className="w-full text-sm">
             <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs font-medium text-slate-500">
               <tr>
+                <th className="px-4 py-3">
+                  <input
+                    type="checkbox"
+                    checked={filtered.length > 0 && filtered.every((vehicle) => selectedIds.has(vehicle.id))}
+                    onChange={toggleVisibleVehicles}
+                    aria-label="Alle zichtbare voertuigen selecteren"
+                  />
+                </th>
                 <th className="px-4 py-3">Voertuig</th>
                 <th className="hidden px-4 py-3 sm:table-cell">Kenteken</th>
                 <th className="hidden px-4 py-3 md:table-cell">Tracker</th>
@@ -198,12 +259,21 @@ export default function VehiclesPage() {
               {filtered.map((v) => (
                 <tr key={v.id} className="cursor-pointer border-b border-slate-100 hover:bg-slate-50"
                   onClick={() => router.push(`/app/vehicles/${v.id}`)}>
+                  <td className="px-4 py-3" onClick={(event) => event.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(v.id)}
+                      onChange={() => toggleVehicle(v.id)}
+                      aria-label={`${v.displayName} selecteren`}
+                    />
+                  </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2.5">
                       <span className="text-lg">{v.iconEmoji}</span>
                       <div>
                         <p className="font-medium text-slate-900">{v.displayName}</p>
                         <p className="text-xs text-slate-500">{v.brand} {v.vehicleType}</p>
+                        <CategoryBadges categories={v.categories} />
                       </div>
                     </div>
                   </td>
@@ -221,13 +291,13 @@ export default function VehiclesPage() {
                   </td>
                   <td className="px-4 py-3">
                     <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
-                      isOnline(v.receivedAt)
+                      isOnline(v)
                         ? "bg-green-50 text-green-700" : "bg-slate-100 text-slate-500"
                     }`}>
                       <span className={`h-1.5 w-1.5 rounded-full ${
-                        isOnline(v.receivedAt) ? "bg-green-500" : "bg-slate-400"
+                        isOnline(v) ? "bg-green-500" : "bg-slate-400"
                       }`} />
-                      {isOnline(v.receivedAt) ? "Online" : "Offline"}
+                      {isOnline(v) ? "Online" : "Offline"}
                     </span>
                   </td>
                   <td className="hidden px-4 py-3 text-slate-500 lg:table-cell">

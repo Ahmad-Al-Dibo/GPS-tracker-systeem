@@ -61,6 +61,9 @@ function deviceToTracker(d: {
   lastLon: number | null;
   lastSpeedMps: number | null;
   lastRecordCount: number;
+  trackerCategories: {
+    category: { id: string; name: string; iconEmoji: string; description: string | null };
+  }[];
   vehicle: { id: string; name: string; displayName: string | null; licensePlate: string | null } | null;
 }) {
   const state = deviceConnectionState(d.lastSeenAt, d.status);
@@ -99,6 +102,7 @@ function deviceToTracker(d: {
       lastRecordCount: d.lastRecordCount,
       lastFixAt: d.lastFixAt?.toISOString() ?? null,
     },
+    categories: d.trackerCategories.map((entry) => entry.category),
   };
 }
 
@@ -111,11 +115,21 @@ export async function GET(req: NextRequest) {
   const sourceType = url.searchParams.get("sourceType") ?? "";
   const verification = url.searchParams.get("verificationStatus") ?? "";
   const connection = url.searchParams.get("connection") ?? "";
+  const categoryId = url.searchParams.get("categoryId") ?? "";
   const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 50) || 50, 1), 100);
   const offset = Math.max(Number(url.searchParams.get("offset") ?? 0) || 0, 0);
 
   const isAdmin = auth!.user.role === "admin";
   const ownerFilter = isAdmin ? {} : { ownerUserId: auth!.user.id };
+  if (categoryId) {
+    const category = await prisma.category.findFirst({
+      where: { id: categoryId, ownerUserId: auth!.user.id, scope: "tracker" },
+      select: { id: true },
+    });
+    if (!category) {
+      return NextResponse.json({ error: "Categorie niet gevonden" }, { status: 404 });
+    }
+  }
 
   const where = {
     deletedAt: null,
@@ -123,6 +137,7 @@ export async function GET(req: NextRequest) {
     ...(sourceType && sourceType !== "all" ? { sourceType } : {}),
     ...(verification ? { verificationStatus: verification } : {}),
     ...(q ? searchFilter(q) : {}),
+    ...(categoryId ? { trackerCategories: { some: { categoryId } } } : {}),
   };
 
   // Apparaat-rijen zonder voertuig: alleen relevant als we hardware tonen.
@@ -156,6 +171,7 @@ export async function GET(req: NextRequest) {
     deletedAt: null,
     ...ownerFilter,
     AND: deviceAnd,
+    ...(categoryId ? { trackerCategories: { some: { categoryId } } } : {}),
   };
 
   const [sourceTotal, rows, deviceTotal, deviceRows] = await Promise.all([
@@ -164,7 +180,15 @@ export async function GET(req: NextRequest) {
       where,
       orderBy: { receivedAt: "desc" },
       take: limit + offset,
-      include: { devices: { where: { deletedAt: null }, take: 1 } },
+      include: {
+        devices: { where: { deletedAt: null }, take: 1 },
+        trackerCategories: {
+          where: { category: { ownerUserId: auth!.user.id } },
+          include: {
+            category: { select: { id: true, name: true, iconEmoji: true, description: true } },
+          },
+        },
+      },
     }),
     includeDevices
       ? prisma.gpsDevice.count({ where: deviceWhere })
@@ -174,7 +198,15 @@ export async function GET(req: NextRequest) {
           where: deviceWhere,
           orderBy: [{ lastSeenAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
           take: limit + offset,
-          include: { vehicle: { select: { id: true, name: true, displayName: true, licensePlate: true } } },
+          include: {
+            vehicle: { select: { id: true, name: true, displayName: true, licensePlate: true } },
+            trackerCategories: {
+              where: { category: { ownerUserId: auth!.user.id } },
+              include: {
+                category: { select: { id: true, name: true, iconEmoji: true, description: true } },
+              },
+            },
+          },
         })
       : Promise.resolve([]),
   ]);
@@ -218,6 +250,7 @@ export async function GET(req: NextRequest) {
             lastFixAt: device.lastFixAt?.toISOString() ?? null,
           }
         : null,
+      categories: t.trackerCategories.map((entry) => entry.category),
     };
   });
 

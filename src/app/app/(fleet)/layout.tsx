@@ -62,6 +62,113 @@ function NavFooterLinks({
   );
 }
 
+/** Notificatie-bel met ongelezen-teller + dropdown (Phase 4b).
+ *  Pollt /api/notifications elke 30 s; markeert alles als gelezen. */
+type Notif = {
+  id: string;
+  title?: string | null;
+  message?: string | null;
+  isRead: boolean;
+  createdAt: string;
+};
+
+function NotificationBell() {
+  const [unread, setUnread] = useState(0);
+  const [items, setItems] = useState<Notif[]>([]);
+  const [open, setOpen] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      const res = await fetch("/api/notifications?limit=10", { cache: "no-store" });
+      if (res.ok) {
+        const d = (await res.json()) as { unreadCount: number; notifications: Notif[] };
+        setUnread(d.unreadCount);
+        setItems(d.notifications ?? []);
+      }
+    } catch {
+      // tijdelijke fout: teller blijft op laatst bekende waarde
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const t = setInterval(() => void refresh(), 30_000);
+    return () => clearInterval(t);
+  }, [refresh]);
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        aria-label={`Notificaties${unread > 0 ? ` (${unread} ongelezen)` : ""}`}
+        onClick={() => setOpen((o) => !o)}
+        className="relative rounded-full p-1.5 text-slate-500 hover:bg-slate-100"
+      >
+        🔔
+        {unread > 0 && (
+          <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-semibold text-white">
+            {unread > 99 ? "99+" : unread}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div className="absolute right-0 top-full z-50 mt-1 w-72 rounded-xl border border-slate-200 bg-white shadow-lg">
+          <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
+            <p className="text-xs font-semibold text-slate-600">Notificaties</p>
+            {unread > 0 && (
+              <button
+                type="button"
+                className="text-[11px] text-blue-600 hover:underline"
+                onClick={async () => {
+                  await fetch("/api/notifications", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ all: true }),
+                  }).catch(() => {});
+                  void refresh();
+                }}
+              >
+                Alles als gelezen
+              </button>
+            )}
+          </div>
+          <ul className="max-h-72 overflow-y-auto">
+            {items.length === 0 ? (
+              <li className="px-3 py-4 text-center text-xs text-slate-400">Geen notificaties</li>
+            ) : (
+              items.map((n) => (
+                <li
+                  key={n.id}
+                  className={`border-b border-slate-50 px-3 py-2 text-xs last:border-0 ${
+                    n.isRead ? "text-slate-400" : "bg-blue-50/50 text-slate-700"
+                  }`}
+                >
+                  <p className="font-medium">{n.title ?? n.message ?? "Melding"}</p>
+                  {n.title && n.message && <p className="text-slate-400">{n.message}</p>}
+                  <p className="mt-0.5 text-[10px] text-slate-400">
+                    {new Date(n.createdAt).toLocaleString("nl-NL", {
+                      day: "2-digit",
+                      month: "short",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </p>
+                </li>
+              ))
+            )}
+          </ul>
+          <a
+            href="/app/alerts"
+            className="block border-t border-slate-100 px-3 py-2 text-center text-xs text-blue-600 hover:underline"
+          >
+            Naar alerts
+          </a>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -245,14 +352,17 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </span>
           <span className="text-sm font-bold">GPS Manager</span>
         </div>
-        <button
-          onClick={() => setMenuOpen(!menuOpen)}
-          className="app-menu-toggle rounded-lg p-2 text-slate-500 hover:bg-slate-100"
-          aria-label="Menu"
-          aria-expanded={menuOpen}
-        >
-          {menuOpen ? "✕" : "☰"}
-        </button>
+        <div className="flex items-center gap-1">
+          <NotificationBell />
+          <button
+            onClick={() => setMenuOpen(!menuOpen)}
+            className="app-menu-toggle rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+            aria-label="Menu"
+            aria-expanded={menuOpen}
+          >
+            {menuOpen ? "✕" : "☰"}
+          </button>
+        </div>
       </div>
 
       {/* Mobile menu overlay */}
@@ -304,6 +414,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               <span className="font-semibold text-slate-700">{activePage.label}</span>
             </div>
             <div className="flex items-center gap-3">
+              <NotificationBell />
               <span className="app-avatar app-avatar-top">
                 {me?.username?.slice(0, 1).toUpperCase() ?? "?"}
               </span>

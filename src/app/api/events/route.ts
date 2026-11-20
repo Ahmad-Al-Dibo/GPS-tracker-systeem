@@ -14,6 +14,7 @@ export async function GET(req: NextRequest) {
   const from = url.searchParams.get("from");
   const to = url.searchParams.get("to");
   const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? 50)));
+  const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0) || 0);
 
   const where: Record<string, unknown> = {};
   if (status) where.status = status;
@@ -46,6 +47,7 @@ export async function GET(req: NextRequest) {
     },
     orderBy: { startTime: "desc" },
     take: limit,
+    skip: offset,
   });
 
   const total = await prisma.event.count({ where });

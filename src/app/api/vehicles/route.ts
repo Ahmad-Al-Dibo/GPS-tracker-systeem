@@ -69,6 +69,12 @@ export async function GET(req: NextRequest) {
         },
         // Eén actief apparaat per voertuig (laatste communicatie/positie)
         devices: { where: { deletedAt: null }, take: 1 },
+        vehicleCategories: {
+          where: { category: { ownerUserId: auth!.user.id } },
+          include: {
+            category: { select: { id: true, name: true, iconEmoji: true, description: true } },
+          },
+        },
       },
       orderBy: { createdAt: "desc" },
       take: limit,
@@ -127,6 +133,7 @@ export async function GET(req: NextRequest) {
         id: p.person.id,
         name: p.person.name,
       })),
+      categories: v.vehicleCategories.map((entry) => entry.category),
       createdAt: v.createdAt.toISOString(),
     };
   });

@@ -56,6 +56,7 @@ type VehicleDetail = {
   }[];
   events: { id: string; ruleName: string; severity: string; status: string; startTime: string }[];
   tasks: { id: string; title: string; status: string; priority: string; assignee: string | null }[];
+  status?: string;
 };
 
 type PersonOption = { id: string; name: string };
@@ -208,7 +209,11 @@ export default function VehicleDetailPage() {
 
   if (!vehicle) return <div className="p-6 text-slate-400">Laden…</div>;
 
-  const isOnline = Date.now() - new Date(vehicle.receivedAt).getTime() < 120_000;
+  // Status van de API (lib/tracking-state); fallback op leeftijd.
+  const isOnline =
+    vehicle.status != null
+      ? vehicle.status === "online" || vehicle.status === "recent"
+      : Date.now() - new Date(vehicle.receivedAt).getTime() < 120_000;
 
   return (
     <div className="p-4 lg:p-6">

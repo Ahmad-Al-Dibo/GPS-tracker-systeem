@@ -134,7 +134,7 @@ export default function OverviewPage() {
   const error = vehiclesError ?? layersError;
 
   return (
-    <div className="flex h-full flex-col p-4 lg:p-6">
+    <div className="flex h-full flex-col p-4 lg:h-[calc(100dvh-64px)] lg:p-6">
       {/* Kop */}
       <div className="mb-3 flex items-baseline justify-between gap-3 lg:mb-4">
         <h1 className="text-xl font-bold lg:text-2xl">Dashboard</h1>
@@ -225,7 +225,7 @@ export default function OverviewPage() {
         </section>
 
         {/* Voertuigenlijst — rechts op lg+, eronder op mobiel */}
-        <aside className="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:w-[320px] lg:flex-none">
+        <aside className="flex h-[65vh] min-h-[320px] w-full flex-none flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:h-full lg:min-h-0 lg:w-[320px] lg:flex-none">
           <div className="border-b border-slate-200 px-3 py-2">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               Voertuigen
@@ -234,7 +234,7 @@ export default function OverviewPage() {
 
           {/* Compacte strip met de geselecteerde auto */}
           {selected && (
-            <div className="border-b border-slate-200 bg-slate-50 px-3 py-2.5">
+            <div className="border-b border-slate-200 bg-slate-100 px-3 py-2.5">
               <div className="flex items-center justify-between gap-2">
                 <p className="truncate text-sm font-semibold text-slate-900">
                   {selected.displayName || selected.name}
@@ -270,7 +270,7 @@ export default function OverviewPage() {
             ) : rows.length === 0 ? (
               <p className="p-6 text-center text-sm text-slate-400 ">Geen voertuigen.</p>
             ) : (
-              <ul className="flex flex-col gap-1.5 scrollbar-thin scrollbar-track-slate-100 scrollbar-thumb-slate-300 scrollbar-thumb-rounded-full height-[calc(100%-0.5rem)]">
+              <ul className="flex flex-col gap-1.5 scrollbar-thin scrollbar-track-slate-100 scrollbar-thumb-slate-300 scrollbar-thumb-rounded-full">
                 {rows.map((v) => {
                   const status = toSignalStatus(v.status);
                   const label = v.statusLabel ?? signalStatusLabel(status);
