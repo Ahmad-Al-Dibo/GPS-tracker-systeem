@@ -11,7 +11,7 @@ de voorbereiding; de daadwerkelijke server-inrichting valt buiten deze fase.
 | `gps-tcp` | Teltonika AVL TCP-listener (`teltonika/server.mjs`) | 5027 (intern) → nginx-stream 5556 publiek | `node teltonika/server.mjs` |
 | `gps-jobs` | Background worker (deadline-check + retention) | — | `npx tsx scripts/jobs.ts` |
 | PostgreSQL 16/18 | Database | 5432 (alleen localhost) | `postgresql.service` |
-| Nginx | HTTPS-reverse-proxy + TCP-stream | 443 + 5556 | `nginx.service` |
+| Nginx | HTTPS-reverse-proxy + TCP-stream | 80 + 443 + 5556 | `nginx.service` |
 
 De GPS TCP-service is volledig onafhankelijk van de frontend; hij duwt
 gedecodeerde records via HTTP naar de web-app (`WEB_INGEST_URL`) en ACK't pas
@@ -42,6 +42,19 @@ sudo cp .env.example /etc/gps-tracking/gps-tcp.env    # invullen (subset)
 sudo chown root:gps /etc/gps-tracking/*.env && sudo chmod 600 /etc/gps-tracking/*.env
 ```
 
+### DNS
+
+Maak bij je registrar (of DNS-beheerder) één A-record aan:
+
+| Record | Type | Waarde | TTL |
+|---|---|---|---|
+| `<domain>` (bv. `gps.example.nl`) | A | publiek IPv4-adres van de VPS | standaard |
+
+Vervang `<domain>`/`gps.example.nl` altijd door je eigen domeinnaam. Gebruik
+**dezelfde naam** voor én de website (`APP_URL`, `GPS_PUBLIC_HOST`) én het
+FMC920-apparaat: het TLS-certificaat van de GPS-verbinding moet die naam (SAN)
+dekken.
+
 ## 4. Database + migraties
 
 ```bash
@@ -70,7 +83,8 @@ COLUMN` herstelt de oude staat zonder data-verlies.
 sudo cp deploy/systemd/gps-*.service /etc/systemd/system/
 sudo cp deploy/nginx/gps-web.conf /etc/nginx/sites-available/gps-tracking
 sudo ln -s /etc/nginx/sites-available/gps-tracking /etc/nginx/sites-enabled/
-# stream-config toevoegen aan /etc/nginx/nginx.conf (stream { ... } blok)
+# gps-tcp-stream.conf include'n op HOOFDNIVEAU van /etc/nginx/nginx.conf
+# (buiten http { }; het bestand bevat al een eigen stream { } blok)
 sudo nginx -t && sudo systemctl reload nginx
 sudo systemctl daemon-reload
 sudo systemctl enable --now gps-web gps-tcp gps-jobs
@@ -84,12 +98,31 @@ gededupet via `record_hash`).
 
 ```bash
 sudo ufw allow 22/tcp
+sudo ufw allow 80/tcp     # ACME HTTP-01 + redirect naar HTTPS
 sudo ufw allow 443/tcp
 sudo ufw allow 5556/tcp comment 'Teltonika AVL'
 sudo ufw enable
 ```
-PostgreSQL (5432) **niet** publiek openen. De interne poorten 3000/5027/8787
-blijven op localhost (nginx stream proxied 5556 → 5027).
+
+Alleen 22/80/443/5556 zijn publiek. De interne poorten 3000/5027/8787/5432
+blijven op 127.0.0.1 (nginx stream proxied 5556 → 5027) en mogen **niet** in
+de firewall worden geopend. PostgreSQL (5432) **niet** publiek openen.
+
+### Poortoverzicht
+
+| Poort | Functie | Publiek? |
+|---|---|---|
+| 443/TCP | Website via HTTPS | Ja |
+| 80/TCP | ACME + redirect naar HTTPS | Ja |
+| 5556/TCP | FMC920 GPS-verbinding (nginx stream) | Ja |
+| 5027/TCP | Interne Teltonika-listener | Nee (127.0.0.1) |
+| 8787/TCP | Interne gps-tcp status/health | Nee (127.0.0.1) |
+| 3000/TCP | Interne Next.js-app | Nee (127.0.0.1) |
+| 5432/TCP | PostgreSQL | Nee (127.0.0.1) |
+
+**Let op:** de gps-tcp status/health-server (8787) moet ALTIJD op localhost
+blijven: hij toont IMEIs en recente posities van apparaten en hoort nooit
+publiek bereikbaar te zijn.
 
 ## 7. Health-checks
 
@@ -102,6 +135,18 @@ blijven op localhost (nginx stream proxied 5556 → 5027).
 
 Monitoring: externe uptime-check op `/api/health/ready`; `systemctl status`
 voor de services.
+
+### Controleer of records binnenkomen
+
+```bash
+journalctl -u gps-tcp -f                 # verbindingen, IMEI-handshake, AVL-ACKs
+curl -s http://127.0.0.1:8787/health     # status van de GPS TCP-service
+journalctl -u gps-web -f | grep ingest   # push van gps-tcp naar /api/ingest/teltonika
+```
+
+Open daarnaast de web-app-dashboard (kaart) om de binnenkomende posities live
+te zien; de gps-tcp live-dashboard (http://127.0.0.1:8787, alleen vanaf de
+server) toont de laatste records per IMEI.
 
 ## 8. Logs
 
@@ -145,14 +190,26 @@ sudo crontab -e   # 0 2 * * * /opt/gps-tracking-system/deploy/scripts/backup.sh
 Kies één van onderstaande (op volgorde van voorkeur):
 
 ### Optie A — TLS op de AVL-listener (ondersteund door de server)
-`teltonika/server.mjs` ondersteunt `node:tls` via:
+TLS is geïmplementeerd in `teltonika/server.mjs` via `node:tls`; met
+onderstaande variabelen draait de AVL-listener op TLS 1.2+ (RSA-compatibele
+cipher-suite) en wordt TLS **door die node-server zelf afgehandeld** (geen
+aparte nginx-terminatie):
 ```
 GPS_TLS_CERT=/etc/gps/tls/server.crt
 GPS_TLS_KEY=/etc/gps/tls/server.key
 ```
+Het certificaat moet de DNS-naam van `GPS_PUBLIC_HOST` dekken (SAN).
+
+**Status / open verificatiepunt:** de TLS-implementatie is in code gezet en
+geschermd (TLS 1.2+), maar het is **nog niet geverifieerd tegen een fysieke
+FMC920**. Cipher-compatibiliteit, SNI en certificaatdatumvalidatie (device-RTC)
+blijven een open verificatiepunt — voer vóór productie één fysieke
+apparaattest uit (zie ook `deploy/VPS-PROVISIONING-CHECKLIST.md` §5). Tot die
+test is afgerond mag nergens worden beweerd dat FMC920-TLS getest is.
+
 FMC920-configuratie (Teltonika Configurator → Server):
 - **TLS**: `TLS with domain` (of `TLS with domain and CA cert`)
-- Domein = de DNS-naam van de GPS-poort (bv. `gps.example.com`)
+- Domein = de DNS-naam van de GPS-poort (bv. `gps.example.nl`)
 - Servercertificaat: gebruik een publiek CA-certificaat (Let's Encrypt) voor
   de GPS-DNS-naam, of upload een eigen CA via `SSL Settings` (CA-certificaat
   installeert het apparaat als trust-anchor).
@@ -177,18 +234,38 @@ blocker voor publieke internet-exposure).
 
 ## 12. Device-configuratie voor productie (FMC920)
 
-In Teltonika Configurator (of via SMS `  setparam ...`):
+Wat je intypt in de Teltonika Configurator (Server-sectie):
+
+```
+GPS SERVER CONFIGURATION
+
+Server domain: <GPS_PUBLIC_HOST>   bv. gps.example.nl
+Server port:   <GPS_PUBLIC_PORT>   bv. 5556
+Protocol:      TCP of TLS (2006 = 0 voor TCP, 2 voor TLS with domain)
+Data codec:    Codec 8 Extended
+ACK type:      AVL
+APN:           APN van de SIM-provider
+```
+
+Er wordt **nooit een API-key in het apparaat ingevoerd**: de authenticatie
+tussen gps-tcp en de web-app verloopt via `TELTONIKA_INGEST_KEY` op de server
+(telefoon/SIM-authenticatie kent het FMC920 niet).
+
+Dezelfde waarden, uitgedrukt als SMS-/Configurator-parameters (of via SMS
+`  setparam ...`):
+
 | Parameter | Waarde |
 |---|---|
-| 2004 (GPRS Domain) | `gps.example.com` (productie-DNS) |
-| 2005 (Port) | `5556` |
+| 2004 (GPRS Domain) | `gps.example.nl` (productie-DNS = `GPS_PUBLIC_HOST`) |
+| 2005 (Port) | `5556` (= `GPS_PUBLIC_PORT`) |
 | 2006 (Protocol/TLS) | `0` = TCP, `2` = TLS met domein (aanbevolen) |
 | 2007 (APN) | APN van de SIM-provider |
 | Data Protocol | Codec 8 Extended |
 | ACK Type | AVL |
 
 Na koppeling: registreer de IMEI op `/app/devices`, klik **Connect**, koppel
-aan het voertuig. Controleer via `journalctl -u gps-tcp` of records binnenkomen.
+aan het voertuig. Controleer via `journalctl -u gps-tcp` of records binnenkomen
+(zie §7, "Controleer of records binnenkomen").
 
 ## 13. Bekende beperkingen
 
