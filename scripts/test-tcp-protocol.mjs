@@ -487,7 +487,6 @@ async function main() {
     const st = connect(TCP_PORT)
     st.write(handshake('868618088364708'))
     await st.waitFor((b) => b.length >= 1)
-    const before = received.length
     // count=2 maar record 2 is 3 bytes (te kort voor een record-header).
     // Oud: hele frame verworpen (ACK 0). Nu: record 1 behouden, record 2
     // telt als dropped en wordt meegeteld voor de ACK zodat het device stopt.
@@ -515,7 +514,6 @@ async function main() {
     const st = connect(TCP_PORT)
     st.write(handshake('868618088364708'))
     await st.waitFor((b) => b.length >= 1)
-    const before = received.length
     // Tweepersoons-frame met een strooibyte vóór de trailer én een trailer die
     // niet matcht met de count. Oud: frame verworpen (ACK 0). Nu: warning +
     // verwerkt.

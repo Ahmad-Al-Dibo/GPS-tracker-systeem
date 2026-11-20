@@ -143,6 +143,24 @@ async function trackerIngest(req: NextRequest, trackerKey: string) {
       processIngest(refreshed).catch((err) => {
         console.error("Rule evaluation failed:", err);
       });
+
+      // Real-time: meld de nieuwe positie aan verbonden browsers (SSE).
+      const { publishVehiclePosition } = await import("@/lib/realtime");
+      const { computeSignalStatus, signalStatusLabel } = await import("@/lib/tracking-state");
+      const trackingState = computeSignalStatus({ lastDataAt: receivedAt, hasFix: true });
+      publishVehiclePosition({
+        type: "vehicle-position",
+        vehicleId: source.id,
+        latitude: d.latitude,
+        longitude: d.longitude,
+        speedKmh: d.speedMps != null ? Math.round(d.speedMps * 3.6 * 10) / 10 : null,
+        moving: trackingState === "recent" && (d.speedMps ?? 0) >= 1,
+        status: trackingState,
+        statusLabel: signalStatusLabel(trackingState),
+        sampledAt: sampledAt.toISOString(),
+        receivedAt: receivedAt.toISOString(),
+        ownerUserId: source.ownerUserId,
+      });
     }
 
     return NextResponse.json({
@@ -326,6 +344,24 @@ export async function POST(req: NextRequest) {
     if (!source.deletedAt) {
       processIngest(source).catch((err) => {
         console.error("Rule evaluation failed:", err);
+      });
+
+      // Real-time: meld de nieuwe positie aan verbonden browsers (SSE).
+      const { publishVehiclePosition } = await import("@/lib/realtime");
+      const { computeSignalStatus, signalStatusLabel } = await import("@/lib/tracking-state");
+      const trackingState = computeSignalStatus({ lastDataAt: receivedAt, hasFix: true });
+      publishVehiclePosition({
+        type: "vehicle-position",
+        vehicleId: source.id,
+        latitude: d.latitude,
+        longitude: d.longitude,
+        speedKmh: d.speedMps != null ? Math.round(d.speedMps * 3.6 * 10) / 10 : null,
+        moving: trackingState === "recent" && (d.speedMps ?? 0) >= 1,
+        status: trackingState,
+        statusLabel: signalStatusLabel(trackingState),
+        sampledAt: sampledAt.toISOString(),
+        receivedAt: receivedAt.toISOString(),
+        ownerUserId: source.ownerUserId,
       });
     }
 

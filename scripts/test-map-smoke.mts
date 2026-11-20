@@ -31,7 +31,7 @@ async function main() {
   page.on("pageerror", (e) => consoleErrors.push(String(e)));
 
   // Login
-  await page.goto(`${BASE}/login`, { waitUntil: "networkidle", timeout: 30000 });
+  await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 30000 });
   await page.fill('input[autocomplete="username"]', "admin");
   await page.fill('input[type="password"]', "Admin123!");
   await page.click('button[type="submit"]');
@@ -39,7 +39,7 @@ async function main() {
   check(true, "login");
 
   // ── Live Kaart ──
-  await page.goto(`${BASE}/app/map`, { waitUntil: "networkidle", timeout: 30000 });
+  await page.goto(`${BASE}/app/map`, { waitUntil: "load", timeout: 30000 });
   await page.waitForSelector(".leaflet-container", { timeout: 15000 });
   check(true, "map: leaflet-container rendert");
 
@@ -76,7 +76,7 @@ async function main() {
   check(resultsOrError > 0, "map: zoekactie toont resultaten/foutmelding");
 
   // ── Historie ──
-  await page.goto(`${BASE}/app/history`, { waitUntil: "networkidle", timeout: 30000 });
+  await page.goto(`${BASE}/app/history`, { waitUntil: "load", timeout: 30000 });
   await page.waitForSelector(".leaflet-container", { timeout: 15000 });
   check(true, "history: leaflet-container rendert");
   const vehicleSelect = page.locator("select").first();
@@ -96,9 +96,16 @@ async function main() {
   }
 
   // ── Geofences (PolygonEditor) — kaart verschijnt pas in teken-/weergavemodus ──
-  await page.goto(`${BASE}/app/geofences`, { waitUntil: "networkidle", timeout: 30000 });
+  await page.goto(`${BASE}/app/geofences`, { waitUntil: "load", timeout: 30000 });
   const newFenceBtn = page.locator('button:has-text("+ Nieuwe geofence")');
-  if ((await newFenceBtn.count()) > 0) {
+  // Wacht op hydratatie (de knop rendert client-side) — met waitUntil:"load"
+  // keert goto terug vóór React klaar is; direct tellen geeft vals-negatief.
+  const btnVisible = await newFenceBtn
+    .first()
+    .waitFor({ timeout: 15000 })
+    .then(() => true)
+    .catch(() => false);
+  if (btnVisible) {
     await newFenceBtn.click();
     await page.waitForSelector(".leaflet-container", { timeout: 15000 });
     check(true, "geofences: polygon-editor rendert na openen tekenmodus");
@@ -120,12 +127,12 @@ async function main() {
   }
 
   // ── Locaties ──
-  await page.goto(`${BASE}/app/locations`, { waitUntil: "networkidle", timeout: 30000 });
+  await page.goto(`${BASE}/app/locations`, { waitUntil: "load", timeout: 30000 });
   await page.waitForSelector(".leaflet-container", { timeout: 15000 });
   check(true, "locations: kaart rendert");
 
   // ── Dashboard ──
-  await page.goto(`${BASE}/app`, { waitUntil: "networkidle", timeout: 30000 });
+  await page.goto(`${BASE}/app`, { waitUntil: "load", timeout: 30000 });
   await page.waitForSelector(".leaflet-container", { timeout: 15000 });
   check(true, "dashboard: kaart rendert");
 

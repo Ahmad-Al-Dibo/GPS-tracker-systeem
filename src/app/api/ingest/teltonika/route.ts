@@ -332,6 +332,27 @@ export async function POST(req: NextRequest) {
         console.error("Rule evaluation failed:", err);
       });
     }
+
+    // Real-time: meld de nieuwe positie aan verbonden browsers (SSE).
+    // Afgeleide velden (status/moving) met dezelfde logica als /api/vehicles.
+    if (!vehicle.deletedAt) {
+      const { publishVehiclePosition } = await import("@/lib/realtime");
+      const { computeSignalStatus, signalStatusLabel } = await import("@/lib/tracking-state");
+      const trackingState = computeSignalStatus({ lastDataAt: receivedAt, hasFix: true });
+      publishVehiclePosition({
+        type: "vehicle-position",
+        vehicleId: vehicle.id,
+        latitude: newest.latitude,
+        longitude: newest.longitude,
+        speedKmh: newest.speedMps != null ? Math.round(newest.speedMps * 3.6 * 10) / 10 : null,
+        moving: trackingState === "recent" && (newest.speedMps ?? 0) >= 1,
+        status: trackingState,
+        statusLabel: signalStatusLabel(trackingState),
+        sampledAt: sampledAt.toISOString(),
+        receivedAt: receivedAt.toISOString(),
+        ownerUserId: vehicle.ownerUserId,
+      });
+    }
   }
 
   logger.info("ingest result", {

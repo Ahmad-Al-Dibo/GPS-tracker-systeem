@@ -28,6 +28,39 @@ export type VehicleSourceRow = {
   persons?: { id: string; name: string }[];
 };
 
+/** Past een live SSE-positie-update toe op een rij-lijst (zelfde shape als
+ * /api/vehicles en /api/ingest/sources). Puur — geen React. */
+export function applyVehiclePosition(
+  rows: VehicleSourceRow[],
+  u: {
+    vehicleId: string;
+    latitude: number;
+    longitude: number;
+    speedKmh: number | null;
+    moving: boolean;
+    status: string;
+    sampledAt: string;
+    receivedAt: string;
+  }
+): VehicleSourceRow[] {
+  return rows.map((r) =>
+    r.id === u.vehicleId
+      ? {
+          ...r,
+          latitude: u.latitude,
+          longitude: u.longitude,
+          speedKmh: u.speedKmh,
+          moving: u.moving,
+          status: u.status,
+          trackingState: u.status,
+          sampledAt: u.sampledAt,
+          receivedAt: u.receivedAt,
+          lastSpeedKmh: u.speedKmh,
+        }
+      : r
+  );
+}
+
 /** Bronnen → kaartmarkers (alleen voertuigen met een geldige positie). */
 export function toMapVehicles(sources: VehicleSourceRow[]): MapVehicle[] {
   return sources

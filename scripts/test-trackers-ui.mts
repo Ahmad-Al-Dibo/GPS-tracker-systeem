@@ -18,7 +18,7 @@ async function main() {
   const pageErrors: string[] = [];
   page.on("pageerror", (e) => pageErrors.push(String(e)));
 
-  await page.goto(`${BASE}/login`, { waitUntil: "networkidle", timeout: 30000 });
+  await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 30000 });
   await page.fill('input[autocomplete="username"]', "admin");
   await page.fill('input[type="password"]', "Admin123!");
   await page.click('button[type="submit"]');
@@ -26,7 +26,7 @@ async function main() {
   check(true, "login");
 
   // Trackers-pagina (nav-URL /app/devices)
-  await page.goto(`${BASE}/app/devices`, { waitUntil: "networkidle", timeout: 30000 });
+  await page.goto(`${BASE}/app/devices`, { waitUntil: "load", timeout: 30000 });
   check((await page.locator("h1:has-text('Trackers')").count()) === 1, "pagina toont 'Trackers'-titel");
   check((await page.locator('input[aria-label="Tracker zoeken"]').count()) === 1, "zoekveld aanwezig");
 
