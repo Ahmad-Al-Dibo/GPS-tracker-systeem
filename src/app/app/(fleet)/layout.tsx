@@ -22,22 +22,25 @@ const NAV_ITEMS: NavItem[] = [
 const MOBILE_NAV = NAV_ITEMS;
 
 // Admin-hulpmiddelen onder de hoofdnavigatie (niet in de bottom-nav).
-const FOOTER_LINKS: { href: string; label: string }[] = [
+const FOOTER_LINKS: { href: string; label: string; adminOnly?: boolean }[] = [
   { href: "/app/settings", label: "Instellingen" },
   { href: "/app/trash", label: "Prullenbak" },
+  { href: "/app/dev", label: "Developer", adminOnly: true },
 ];
 
 /** Stille admin-links onder de nav (desktop-sidebar + mobiele overlay). */
 function NavFooterLinks({
   pathname,
+  role,
   className = "",
 }: {
   pathname: string;
+  role?: string;
   className?: string;
 }) {
   return (
     <div className={`px-2.5 ${className}`}>
-      {FOOTER_LINKS.map((item) => {
+      {FOOTER_LINKS.filter((item) => !item.adminOnly || role === "admin").map((item) => {
         const active =
           pathname === item.href || pathname.startsWith(item.href + "/");
         return (
@@ -212,7 +215,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <NavFooterLinks pathname={pathname} className="pb-2" />
+        <NavFooterLinks pathname={pathname} role={me?.role} className="pb-2" />
 
         <div className="app-user border-t border-slate-800 px-3 py-3">
           <div className="mb-2 flex min-w-0 items-center gap-2.5 px-1">
@@ -280,7 +283,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 </Link>
               );
             })}
-            <NavFooterLinks pathname={pathname} className="mt-1 pb-0.5" />
+            <NavFooterLinks pathname={pathname} role={me?.role} className="mt-1 pb-0.5" />
             <button
               onClick={logout}
               className="app-logout mt-2 flex w-full items-center gap-2 rounded-lg border-t border-slate-800 px-3 py-2.5 text-[13px] text-slate-400"

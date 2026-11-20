@@ -2,6 +2,7 @@
 // Vorm: {ts, level, service, msg, ...velden} — nooit geheimen loggen
 // (geen wachtwoorden, API-keys, sessie-cookies).
 import { randomUUID } from "node:crypto";
+import { recordAppError } from "@/lib/error-log";
 
 type Level = "debug" | "info" | "warn" | "error";
 type Fields = Record<string, unknown>;
@@ -14,8 +15,13 @@ function emit(level: Level, msg: string, fields: Fields = {}) {
     msg,
     ...fields,
   });
-  if (level === "error" || level === "warn") process.stderr.write(line + "\n");
-  else process.stdout.write(line + "\n");
+  if (level === "error" || level === "warn") {
+    process.stderr.write(line + "\n");
+    // Ook in de in-app foutenring voor de developer-pagina (debug-buffer).
+    recordAppError(level, msg, fields);
+  } else {
+    process.stdout.write(line + "\n");
+  }
 }
 
 export const logger = {
