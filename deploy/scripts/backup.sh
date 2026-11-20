@@ -19,8 +19,11 @@ if [ -f /etc/gps-tracking/gps-web.env ]; then
 fi
 : "${DATABASE_URL:?DATABASE_URL niet ingesteld}"
 
+# Prisma-URLs bevatten ?schema=public — pg_dump accepteert dat niet; strip de query-string.
+DB_URL_CLEAN="${DATABASE_URL%%\?*}"
+
 echo "[backup] dumpen naar $FILE"
-pg_dump "$DATABASE_URL" --format=custom --no-owner | gzip > "$FILE"
+pg_dump "$DB_URL_CLEAN" --format=custom --no-owner | gzip > "$FILE"
 chmod 600 "$FILE"
 
 echo "[backup] opruimen van dumps ouder dan $KEEP_DAYS dagen"

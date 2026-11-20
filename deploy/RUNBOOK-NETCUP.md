@@ -135,6 +135,10 @@ In `/etc/gps-tracking/gps-tcp.env`:
 | `WEB_INGEST_URL` | `http://127.0.0.1:3000/api/ingest/teltonika` |
 | `TELTONIKA_INGEST_KEY` | dezelfde key als web |
 | `GPS_TCP_PORT` | `5027` |
+| `GPS_TCP_HOST` | `127.0.0.1` (alleen achter nginx stream) |
+| `GPS_HTTP_HOST` | `127.0.0.1` (statusserver nooit publiek) |
+| `GPS_PUBLIC_HOST` | jouw domein (bv. `gps.example.nl`) — voor nginx/device-config |
+| `GPS_PUBLIC_PORT` | `5556` (publieke poort, nginx stream) |
 
 > ⚠️ **Nog geen domein?** Zie Stap 9 — HTTPS/TLS vereist een domein. Voor
 > eerste testen kun je ook direct op IP werken (Stap 9, variant B).
@@ -157,7 +161,7 @@ sudo -u gps npm run build
    # nginx eerst starten met placeholder-cert (zie Stap 10), dan:
    certbot --nginx -d JOUW-DOMAIN
    ```
-3. `gps-web.conf` en `gps-tcp-stream.conf`: `gps.example.com` → jouw domein.
+3. `gps-web.conf`: `gps.example.nl` → jouw domein.
 
 **Variant B — alleen IP (tijdelijk, geen FMC920-TLS):**
 - Werk met self-signed cert of IP-only config; **FMC920 kan dan nog geen TLS
@@ -169,14 +173,16 @@ sudo -u gps npm run build
 ```bash
 cp deploy/nginx/gps-web.conf /etc/nginx/sites-available/gps-tracking
 ln -sf /etc/nginx/sites-available/gps-tracking /etc/nginx/sites-enabled/
-# stream-blok toevoegen aan /etc/nginx/nginx.conf (of apart include-bestand):
+# stream-bestand include'n op HOOFDNIVEAU van /etc/nginx/nginx.conf:
 #   include /etc/nginx/modules-enabled/*.conf;   # bovenaan als nog niet aanwezig
-#   stream { include /opt/gps-tracking-system/deploy/nginx/gps-tcp-stream.conf; }
+#   ... (buiten het http { } blok) ...
+#   include /opt/gps-tracking-system/deploy/nginx/gps-tcp-stream.conf;
 nginx -t && systemctl reload nginx
 ```
 
-Let op: de stream-config moet in het **hoofd-`nginx.conf`**-blok `stream {}`
-staan, niet in een `sites-enabled`-bestand.
+Let op: `gps-tcp-stream.conf` bevat al een eigen `stream { }` blok — de
+include hoort op het **hoofdniveau** van `nginx.conf` (buiten `http { }`), NIET
+in een bestaand `stream { }`-blok of in een `sites-enabled`-bestand.
 
 ## Stap 11 — systemd-services
 
@@ -199,7 +205,8 @@ ufw enable
 
 ⚠️ **Dubbele firewall:** netcup heeft een firewall in het SCP (Server Control
 Panel → Firewall). Zet daar óók poorten 80/443/5556 open, anders blokkeert
-die vóór `ufw`. Poort 22 laten staan zoals het nu is.
+die vóór `ufw`. Poort 22 laten staan zoals het nu is. Interne poorten
+3000/5027/8787/5432 **niet** openen (alleen 127.0.0.1).
 
 ## Stap 13 — Verificatie
 
@@ -244,4 +251,4 @@ netcup heeft geen Storage Box. Opties:
 | Toegang | SSH-keys | **SCP-Screen → dan SSH-keys zetten (Stap 2)** |
 | Firewall | alleen ufw | **ufw + netcup SCP-firewall (beide openen!)** |
 | Backups | Hetzner Storage Box | **netcup Backup of eigen rsync-offsite** |
-| Domein/TLS | gps.example.com | **jouw domein → certbot; IP-variant alleen test** |
+| Domein/TLS | gps.example.nl | **jouw domein → certbot; IP-variant alleen test** |

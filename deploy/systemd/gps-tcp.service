@@ -1,6 +1,9 @@
 [Unit]
 Description=GPS Tracking Platform - Teltonika AVL TCP listener
-After=network-online.target gps-web.service
+# Onafhankelijk van gps-web: deze service MOET blijven draaien los van de
+# Next.js-app. Een restart/redeploy van gps-web mag de GPS-ontvangst van de
+# FMC920's nooit beinvloeden - vandaar GEEN After=/Wants= op gps-web.service.
+After=network-online.target
 Wants=network-online.target
 
 [Service]
@@ -9,6 +12,11 @@ User=gps
 Group=gps
 WorkingDirectory=/opt/gps-tracking-system
 EnvironmentFile=/etc/gps-tracking/gps-tcp.env
+# Veilige fallback-defaults (loopback achter nginx stream). In systemd wint
+# EnvironmentFile boven unit-Environment, dus waarden uit gps-tcp.env blijven
+# leidend; deze regels dekken alleen het geval dat een variabele daar ontbreekt.
+Environment=GPS_TCP_HOST=127.0.0.1
+Environment=GPS_HTTP_HOST=127.0.0.1
 ExecStart=/usr/bin/node /opt/gps-tracking-system/teltonika/server.mjs
 Restart=always
 RestartSec=3

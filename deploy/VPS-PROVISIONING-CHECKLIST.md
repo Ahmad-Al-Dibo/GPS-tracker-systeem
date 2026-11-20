@@ -41,7 +41,7 @@ niet beschikbaar" gemarkeerd. Valideer beschikbaarheid vóór aankoop. Fallback:
 | Poort | Protocol | Richting | Doel | Openbaar? |
 |---|---|---|---|---|
 | 22 | TCP | in | SSH-beheer | Ja, bij voorkeur IP-gefilterd |
-| 80 | TCP | in | certbot HTTP-01 + redirect naar HTTPS | Ja (tijdelijk) |
+| 80 | TCP | in | certbot HTTP-01 + redirect naar HTTPS | Ja (ACME + redirect) |
 | 443 | TCP | in | HTTPS web-app | Ja |
 | **5556** | TCP | in | **Teltonika AVL (via nginx stream → 5027)** | Ja (of alleen privé-APN) |
 | 3000 | TCP | loopback | Next.js intern | **Nee** |
@@ -53,9 +53,9 @@ niet beschikbaar" gemarkeerd. Valideer beschikbaarheid vóór aankoop. Fallback:
 
 | Record | Type | Waarde | TTL | Doel |
 |---|---|---|---|---|
-| `gps.example.com` | A (+ AAAA) | VPS publiek IP | 300 → 3600 | Web HTTPS |
-| `gps.example.com` | A (zelfde) | zelfde IP | 300 → 3600 | AVL-TLS-domein (device gebruikt hostnaam:5556; één naam volstaat) |
-| Optioneel: `gps-tcp.example.com` | A | zelfde IP | 300 | aparte naam voor device-TLS-certificaat-SAN |
+| `gps.example.nl` | A (+ AAAA) | VPS publiek IP | 300 → 3600 | Web HTTPS |
+| `gps.example.nl` | A (zelfde) | zelfde IP | 300 → 3600 | AVL-TLS-domein (device gebruikt hostnaam:5556; één naam volstaat) |
+| Optioneel: `gps-tcp.example.nl` | A | zelfde IP | 300 | aparte naam voor device-TLS-certificaat-SAN |
 
 Let op: het FMC920-TLS-certificaat moet de **hostnaam dekken** (SAN) die in
 parameter 2004 (GPRS Domain) staat. Eén hostname voor beide paden is eenvoudigst.
@@ -65,7 +65,7 @@ parameter 2004 (GPRS Domain) staat. Eén hostname voor beide paden is eenvoudigs
 **Beleid: onversleutelde publieke GPS-TCP is niet toegestaan.** Kies TLS (optie A)
 of privé-APN/VPN (optie B) — zie DEPLOYMENT.md §11.
 
-Serverzijde (getest/verifieerd in code):
+Serverzijde (alleen in code geverifieerd; NIET op een fysiek apparaat getest):
 - `teltonika/server.mjs` activeert TLS met `GPS_TLS_CERT`/`GPS_TLS_KEY`;
   TLS 1.2 minimum, RSA-compatibele cipher-suite ingesteld.
 - Certificaat: **RSA 2048** (ECDSA niet vertrouwd bij oudere device-implementaties),
@@ -107,7 +107,7 @@ Apparaatzijde (FMC920 — **NIET fysiek getest; vereist apparaattest**):
 | Item | Bevinding | Actie |
 |---|---|---|
 | systemd Ubuntu 24.04 | Units syntactisch correct; `postgresql.service` bestaat (postgresql-common); `User=gps` moet aangemaakt | aangepast: `gps-jobs` gebruikt absolute `node_modules/.bin/tsx` i.p.v. npx |
-| Startup order | gps-web `Requires=postgresql` ✓; gps-tcp `After=gps-web` zonder harde dependency (tolereert web-downtime → ACK 0 + device-retry) ✓; gps-jobs `Requires=postgresql` ✓ | geen |
+| Startup order | gps-web `Requires=postgresql` ✓; gps-tcp `After=network-online.target` (GEEN dependency op gps-web — Next.js-restart mag GPS-ontvangst niet beïnvloeden; tolereert web-downtime → ACK 0 + device-retry) ✓; gps-jobs `Requires=postgresql` ✓ | aangepast: `After=gps-web.service` verwijderd uit gps-tcp.service |
 | nginx HTTP | proxy-config geldig; `listen 443 ssl http2` correct voor nginx 1.24 (op 1.25+ `http2 on` apart) | geen (bij upgrade herzien) |
 | nginx stream | **Ubuntu-nginx vereist `libnginx-mod-stream`** (dynamische module) | stappen toegevoegd aan checklist §9 |
 | TLS cert handling | server: min TLS 1.2 + RSA-ciphers ingesteld; cert/key via env | ✓ gedaan |
@@ -150,7 +150,7 @@ sudo -u postgres psql -d gps_tracking -c "GRANT ALL ON SCHEMA public TO gps;"
 
 # --- 4. Configuratie (handmatig invullen!) ---
 sudo cp .env.example /etc/gps-tracking/gps-web.env   # DATABASE_URL, ADMIN_*, TELTONIKA_INGEST_KEY=$(openssl rand -hex 32)
-sudo cp .env.example /etc/gps-tracking/gps-tcp.env    # GPS_TLS_*, WEB_INGEST_URL=http://127.0.0.1:3000/api/ingest/teltonika
+sudo cp .env.example /etc/gps-tracking/gps-tcp.env    # GPS_PUBLIC_HOST/GPS_PUBLIC_PORT, GPS_TLS_*, WEB_INGEST_URL=http://127.0.0.1:3000/api/ingest/teltonika
 sudo chown root:gps /etc/gps-tracking/*.env && sudo chmod 600 /etc/gps-tracking/*.env
 
 # --- 5. Migratie + build ---
@@ -160,12 +160,13 @@ sudo -u gps npm run build
 
 # --- 6. TLS-certificaat ---
 sudo apt -y install certbot python3-certbot-nginx
-sudo certbot --nginx -d gps.example.com
+sudo certbot --nginx -d gps.example.nl
 
 # --- 7. nginx ---
 sudo cp deploy/nginx/gps-web.conf /etc/nginx/sites-available/gps-tracking
 sudo ln -sf /etc/nginx/sites-available/gps-tracking /etc/nginx/sites-enabled/
-# stream-blok uit deploy/nginx/gps-tcp-stream.conf toevoegen aan /etc/nginx/nginx.conf
+# gps-tcp-stream.conf (bevat eigen stream { } blok) include'n op HOOFDNIVEAU
+# van /etc/nginx/nginx.conf - buiten http { }, niet in een bestaand stream-blok
 # (of load_module modules/ngx_stream_module.so bovenaan nginx.conf)
 sudo nginx -t && sudo systemctl reload nginx
 
@@ -183,7 +184,7 @@ sudo ufw enable
 sudo crontab -e   # 0 2 * * * /opt/gps-tracking-system/deploy/scripts/backup.sh
 
 # --- 11. Verificatie ---
-curl -fsS https://gps.example.com/api/health/ready
+curl -fsS https://gps.example.nl/api/health/ready
 sudo journalctl -u gps-tcp -n 20
 ```
 
@@ -197,7 +198,7 @@ sudo journalctl -u gps-tcp -n 20
 5. TLS-keuze vastleggen (publiek certificaat vs eigen CA) en bij eigen CA:
    CA-certificaat exporteren voor upload naar devices.
 6. Offsite-backupdoel aanmaken (Storage Box) + sleutel in backup.sh.
-7. **FMC920-apparaten configureren** (Configurator/SMS): domein `gps.example.com`,
+7. **FMC920-apparaten configureren** (Configurator/SMS): domein `gps.example.nl`,
    poort 5556, TLS-modus, APN van de SIM; daarna IMEI's verzamelen.
 8. Per apparaat: registreren op `/app/devices` → **Connect** → voertuig koppelen.
 9. **Fysieke TLS-compatibiliteitstest** met één apparaat vóór uitrol van de vloot.

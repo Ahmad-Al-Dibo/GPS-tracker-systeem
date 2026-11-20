@@ -359,6 +359,11 @@ model GpsDevice {
   lastSpeedMps    Float?    @map("last_speed_mps")
   lastFixAt       DateTime? @map("last_fix_at")       /// Laatste geldige GNSS-fix
   lastRecordCount Int       @default(0) @map("last_record_count")
+  /// Laatst ontvangen AVL-record als JSON {receivedAt, timestamp, latitude,
+  /// longitude, speedMps, altitude, heading, satellites, hasFix}. Wordt ook
+  /// bijgewerkt als het apparaat nog NIET aan een voertuig is gekoppeld, zodat
+  /// de beheerder het nieuw ontdekte apparaat toch kan beoordelen.
+  lastRecord      Json?     @map("last_record")
 
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
