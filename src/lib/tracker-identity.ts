@@ -90,7 +90,7 @@ export async function uniqueTrackerName(base: string, externalId: string): Promi
 // ─── Hardware: find-or-create op IMEI ────────────────────────────────
 
 export type HardwareTrackerResult = {
-  // null = records bestaan maar mogen geen data ontvangen (verwijderd/revoked)
+  // null = apparaat (nog) niet gekoppeld aan een voertuig, óf bron in prullenbak
   sourceId: string | null;
   deviceId: string | null;
   created: boolean;
@@ -98,10 +98,17 @@ export type HardwareTrackerResult = {
 };
 
 /**
- * Auto-registratie voor hardware: onbekende IMEI → GpsDevice (active) +
- * IngestSource (hardware, unverified) + koppeling. Bekende IMEI → bestaande
- * koppeling (of auto-link als die ontbrak).
- * `allowCreate=false` (rate-limit) voorkomt aanmaak van nieuwe IMEIs.
+ * Auto-discovery voor hardware: onbekende IMEI → alleen een `GpsDevice`
+ * (status `pending`, GEEN voertuig). Er wordt bewust GEEN fictief voertuig
+ * (IngestSource) aangemaakt — de beheerder koppelt het apparaat daarna zelf
+ * aan een bestaand voertuig.
+ *
+ * Bestaande IMEI → de voertuigkoppeling die al op het apparaat staat; zonder
+ * koppeling blijft `sourceId` null (position-gegevens gaan dan alleen naar het
+ * apparaatrecord, zie /api/ingest/teltonika).
+ *
+ * `allowCreate=false` (rate-limit) voorkomt aanmaak van nieuwe IMEIs via de
+ * publieke TCP-poort.
  */
 export async function findOrCreateHardwareTracker(opts: {
   imei: string;
@@ -116,63 +123,42 @@ export async function findOrCreateHardwareTracker(opts: {
   if (device?.status === "revoked") return { sourceId: null, deviceId: null, created: false, reject: "revoked" };
 
   if (device) {
-    // Auto-link: apparaat zonder voertuig-koppeling krijgt nu een eigen
-    // tracker-record (vervangt de Phase-1 quarantine voor nieuwe data).
     if (device.vehicleId) {
       const linked = await prisma.ingestSource.findFirst({
         where: { id: device.vehicleId, deletedAt: null },
       });
       if (linked) return { sourceId: linked.id, deviceId: device.id, created: false };
-      // gekoppelde bron verwijderd → blijft quarantine-geval (zie route)
+      // gekoppelde bron staat in de prullenbak → geen data-opslag, wél ACK-en
+      // (quarantaine-pad in de ingest-route).
       return { sourceId: null, deviceId: device.id, created: false };
     }
-    const source = await createHardwareSource(imei, label ?? device.label);
-    await prisma.gpsDevice.update({
-      where: { id: device.id },
-      data: { vehicleId: source.id, lastSeenAt: new Date() },
-    });
-    logger.info("hardware tracker auto-linked", { imei, deviceId: device.id, sourceId: source.id });
-    return { sourceId: source.id, deviceId: device.id, created: false };
+    // Apparaat bestaat maar is niet gekoppeld: NIET automatisch een voertuig
+    // aanmaken. Alleen het apparaatrecord wordt bijgewerkt (zie ingest).
+    return { sourceId: null, deviceId: device.id, created: false };
   }
 
   if (!allowCreate) {
     return { sourceId: null, deviceId: null, created: false, reject: "rate-limited" };
   }
 
-  // Nieuwe IMEI → automatisch registreren (unverified tot admin-pairing).
-  const source = await createHardwareSource(imei, label);
+  // Nieuwe IMEI → alleen het apparaatregister. 'pending' = nieuw / niet
+  // gekoppeld; de beheerder geeft het een label en koppelt het aan een voertuig
+  // (daarna wordt het 'active' = geverifieerd).
   const device2 = await prisma.gpsDevice.create({
     data: {
       deviceType: "HARDWARE",
       imei,
       label: label ?? null,
-      status: "active",
-      vehicleId: source.id,
-      authorizedAt: new Date(),
+      status: "pending",
+      vehicleId: null,
+      protocol: "codec8e",
     },
   });
-  logger.warn("hardware tracker auto-registered (unverified)", {
+  logger.warn("hardware tracker auto-discovered (unlinked)", {
     imei,
-    sourceId: source.id,
     deviceId: device2.id,
   });
-  return { sourceId: source.id, deviceId: device2.id, created: true };
-}
-
-async function createHardwareSource(imei: string, label?: string | null) {
-  const name = await uniqueTrackerName(label?.trim() || `Tracker ${imei.slice(-6)}`, imei);
-  return prisma.ingestSource.create({
-    data: {
-      name,
-      displayName: label?.trim() || null,
-      externalId: imei,
-      sourceType: "hardware",
-      trackerSource: "physical",
-      verificationStatus: "unverified",
-      firstSeenAt: new Date(),
-      iconEmoji: "📡",
-    },
-  });
+  return { sourceId: null, deviceId: device2.id, created: true };
 }
 
 // ─── Apparaat-metadata toepassen (naamregel) ─────────────────────────

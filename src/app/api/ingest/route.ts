@@ -237,12 +237,20 @@ export async function POST(req: NextRequest) {
 
     // Multi-tenancy: een bron (naam) hoort bij één eigenaar. Een andere
     // key-eigenaar mag een bestaande bron NIET overnemen (takeover-fix).
+    // Ook een ownerloze bron (ownerUserId = null, bv. na gebruikersverwijdering)
+    // is NIET vrij te schrijven — alleen een admin-key mag die beheren,
+    // consistent met api-helpers/ingest-sources (null-owner-fix).
     const existing = await prisma.ingestSource.findUnique({ where: { name: d.name } });
-    if (existing && existing.ownerUserId != null && existing.ownerUserId !== userId) {
-      return NextResponse.json(
-        { accepted: false, error: "Deze bronnaam is al in gebruik door een andere eigenaar" },
-        { status: 403 }
-      );
+    if (existing) {
+      const ownsSource = existing.ownerUserId === userId;
+      const adminMayManageOrphan =
+        keyRecord.user.role === "admin" && existing.ownerUserId == null;
+      if (!ownsSource && !adminMayManageOrphan) {
+        return NextResponse.json(
+          { accepted: false, error: "Deze bronnaam is al in gebruik door een andere eigenaar" },
+          { status: 403 }
+        );
+      }
     }
 
     const source = await prisma.ingestSource.upsert({

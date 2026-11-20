@@ -25,6 +25,8 @@ export type TrackerHardware = {
 
 export type TrackerDetail = {
   id: string;
+  /** "source" = IngestSource-rij; "device" = los GPS-apparaat (ontdekt via IMEI). */
+  recordType?: "source" | "device";
   name: string;
   displayName: string | null;
   externalId: string | null;
@@ -38,11 +40,17 @@ export type TrackerDetail = {
   speedKmh: number | null;
   lastAltitude: number | null;
   lastHeading: number | null;
+  lastSatellites?: number | null;
   lastBatteryLevel: number | null;
   accuracyMeters: number | null;
+  lastFixAt?: string | null;
+  /** Laatst ontvangen AVL-record (alleen apparaat-rijen). */
+  lastRecord?: Record<string, unknown> | null;
   metadata: Record<string, unknown> | null;
   deviceMetadata: Record<string, unknown> | null;
   description: string | null;
+  vehicleId: string | null;
+  vehicleName: string | null;
   licensePlate: string | null;
   brand: string | null;
   vehicleType: string | null;
@@ -57,6 +65,12 @@ export type TrackerDetail = {
     accuracyMeters: number | null;
     sampledAt: string;
   }[];
+};
+
+const VERIF_LABEL: Record<string, string> = {
+  verified: "Geverifieerd / gekoppeld",
+  unverified: "Nieuw / niet gekoppeld",
+  revoked: "Ingetrokken",
 };
 
 type MetaForm = {
@@ -139,6 +153,29 @@ export default function TrackerDetailPanel({
   const [description, setDescription] = useState("");
   const [metaForm, setMetaForm] = useState<MetaForm>(metaToForm(null));
   const [actionBusy, setActionBusy] = useState(false);
+  const [vehicles, setVehicles] = useState<
+    { id: string; name: string; displayName?: string | null; licensePlate: string | null }[]
+  >([]);
+  const [vehicleChoice, setVehicleChoice] = useState("");
+  const [linking, setLinking] = useState(false);
+
+  const isDevice = detail?.recordType === "device";
+
+  // Voertuigenlijst voor het koppel-veld (alleen apparaat-rijen, alleen admin).
+  useEffect(() => {
+    if (!isAdmin || detail?.recordType !== "device") return;
+    let alive = true;
+    apiRequest<{ vehicles: { id: string; name: string; displayName?: string | null; licensePlate: string | null }[] }>(
+      "/api/vehicles"
+    )
+      .then((r) => {
+        if (alive && r.ok) setVehicles(r.data.vehicles ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [isAdmin, detail?.recordType]);
 
   const load = useCallback(async () => {
     try {
@@ -169,7 +206,7 @@ export default function TrackerDetailPanel({
       const r = await apiRequest(`/api/trackers/${trackerId}`, {
         ...jsonRequest("PATCH", {
           displayName: name.trim() || undefined,
-          description: description.trim() || null,
+          ...(isDevice ? {} : { description: description.trim() || null }),
         }),
       });
       if (!r.ok) {
@@ -226,6 +263,27 @@ export default function TrackerDetailPanel({
     }
   }
 
+  async function linkVehicle(vehicleId: string | null) {
+    if (vehicleId && !confirm("Dit GPS-apparaat aan het gekozen voertuig koppelen?")) return;
+    if (!vehicleId && !confirm("GPS-apparaat ontkoppelen van het voertuig?")) return;
+    setLinking(true);
+    try {
+      const r = await apiRequest(`/api/trackers/${trackerId}`, {
+        ...jsonRequest("PATCH", { vehicleId }),
+      });
+      if (!r.ok) {
+        setError(r.error);
+        return;
+      }
+      setError(null);
+      setVehicleChoice("");
+      await load();
+      onChanged();
+    } finally {
+      setLinking(false);
+    }
+  }
+
   async function removeHardware() {
     if (!detail?.hardware || !confirm("Hardware-apparaat verwijderen (soft delete)?")) return;
     setActionBusy(true);
@@ -275,11 +333,7 @@ export default function TrackerDetailPanel({
               {detail.displayName ?? detail.name}
             </h2>
             <Badge tone={VERIF_TONE[detail.verificationStatus ?? "unverified"] ?? "slate"}>
-              {detail.verificationStatus === "verified"
-                ? "Geverifieerd"
-                : detail.verificationStatus === "revoked"
-                  ? "Ingetrokken"
-                  : "Ongeverifieerd"}
+              {VERIF_LABEL[detail.verificationStatus ?? "unverified"] ?? detail.verificationStatus ?? "—"}
             </Badge>
             <Badge tone="blue">{detail.sourceType === "hardware" ? "Hardware" : detail.sourceType === "mobile" ? "Mobiel" : "Legacy"}</Badge>
             <Badge tone={detail.connectionState === "online" ? "green" : detail.connectionState === "stale" ? "amber" : "slate"}>
@@ -305,13 +359,24 @@ export default function TrackerDetailPanel({
         {isAdmin && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
             <p className="min-w-0 flex-1 text-sm text-amber-800">
-              {detail.verificationStatus === "unverified"
-                ? "Deze tracker is automatisch ontdekt. Verifieer hem alleen als je de identiteit (IMEI-label / installatie) fysiek hebt bevestigd."
-                : detail.verificationStatus === "revoked"
-                  ? "Ingetrokken: deze tracker wordt geweigerd tot je hem opnieuw verifieert."
-                  : "Geverifieerd — data van deze identiteit wordt geaccepteerd."}
+              {detail.verificationStatus === "revoked"
+                ? "Ingetrokken: dit apparaat wordt geweigerd en stuurt geen data meer."
+                : detail.verificationStatus === "verified"
+                  ? "Geverifieerd — het apparaat is gekoppeld aan een voertuig en data wordt geaccepteerd."
+                  : isDevice
+                    ? "Dit apparaat is automatisch ontdekt via zijn IMEI en is nog niet gekoppeld. Een IMEI is een identiteit, geen wachtwoord: koppel het alleen als je het apparaat fysiek herkent."
+                    : "Deze tracker is automatisch ontdekt. Verifieer hem alleen als je de identiteit (IMEI-label / installatie) fysiek hebt bevestigd."}
             </p>
-            {detail.verificationStatus !== "verified" && (
+            {detail.verificationStatus === "revoked" && (
+              <button
+                onClick={() => void setVerification("verified")}
+                disabled={actionBusy}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                Heractiveren
+              </button>
+            )}
+            {detail.verificationStatus !== "revoked" && !isDevice && detail.verificationStatus !== "verified" && (
               <button
                 onClick={() => void setVerification("verified")}
                 disabled={actionBusy}
@@ -330,6 +395,64 @@ export default function TrackerDetailPanel({
               </button>
             )}
           </div>
+        )}
+
+        {/* Voertuigkoppeling — de kernhandeling voor een nieuw apparaat */}
+        {isAdmin && isDevice && (
+          <section className="rounded-xl border border-slate-200 p-4">
+            <h3 className="mb-1 text-sm font-semibold uppercase tracking-wide text-slate-500">
+              Voertuig
+            </h3>
+            <p className="mb-3 text-xs text-slate-400">
+              Koppel het GPS-apparaat aan een bestaand voertuig. Zonder koppeling
+              wordt de laatste positie alleen op het apparaatrecord bewaard.
+            </p>
+            {detail.vehicleId ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-emerald-50 px-4 py-3">
+                <p className="min-w-0 text-sm text-emerald-800">
+                  Gekoppeld aan{" "}
+                  <span className="font-semibold">{detail.vehicleName ?? detail.vehicleId}</span>
+                  {detail.licensePlate ? (
+                    <span className="font-mono text-emerald-700"> · {detail.licensePlate}</span>
+                  ) : null}
+                </p>
+                <button
+                  onClick={() => void linkVehicle(null)}
+                  disabled={linking || actionBusy}
+                  className="rounded-lg border border-red-300 px-3 py-1.5 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
+                >
+                  Ontkoppelen
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-end gap-2 rounded-lg bg-slate-50 px-4 py-3">
+                <label className="min-w-0 flex-1 text-sm">
+                  <span className="mb-1 block text-slate-500">Voertuig kiezen</span>
+                  <select
+                    value={vehicleChoice}
+                    onChange={(e) => setVehicleChoice(e.target.value)}
+                    className={fieldClass}
+                    aria-label="Voertuig kiezen"
+                  >
+                    <option value="">— Kies een voertuig —</option>
+                    {vehicles.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.displayName ?? v.name}
+                        {v.licensePlate ? ` · ${v.licensePlate}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  onClick={() => vehicleChoice && void linkVehicle(vehicleChoice)}
+                  disabled={!vehicleChoice || linking}
+                  className={`${primaryButtonClass} h-[42px]`}
+                >
+                  {linking ? "Koppelen…" : "Koppelen"}
+                </button>
+              </div>
+            )}
+          </section>
         )}
 
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
@@ -360,16 +483,18 @@ export default function TrackerDetailPanel({
                 maxLength={80}
               />
             </label>
-            <label className="mt-2 block text-sm">
-              <span className="mb-1 block text-slate-500">Omschrijving (beheerder)</span>
-              <textarea
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={2}
-                className={fieldClass}
-                placeholder={detail.licensePlate ? `Kenteken: ${detail.licensePlate}` : "Notities…"}
-              />
-            </label>
+            {!isDevice && (
+              <label className="mt-2 block text-sm">
+                <span className="mb-1 block text-slate-500">Omschrijving (beheerder)</span>
+                <textarea
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  rows={2}
+                  className={fieldClass}
+                  placeholder={detail.licensePlate ? `Kenteken: ${detail.licensePlate}` : "Notities…"}
+                />
+              </label>
+            )}
             <button
               onClick={() => void saveGeneral()}
               disabled={savingGeneral}
@@ -379,7 +504,10 @@ export default function TrackerDetailPanel({
             </button>
           </section>
 
-          {/* Metadata (beheerder) */}
+          {/* Metadata (beheerder) — alleen voor bron-rijen (voertuig/mobiel).
+              Apparaat-rijen kennen geen eigen metadata-velden; daar tonen we
+              het laatst ontvangen AVL-record. */}
+          {!isDevice && (
           <section className="rounded-xl border border-slate-200 p-4">
             <h3 className="mb-1 text-sm font-semibold uppercase tracking-wide text-slate-500">
               Metadata (beheerder)
@@ -465,6 +593,41 @@ export default function TrackerDetailPanel({
               </button>
             </div>
           </section>
+          )}
+
+          {/* Laatst ontvangen GPS-record (apparaat-rijen) */}
+          {isDevice && (
+            <section className="rounded-xl border border-slate-200 p-4">
+              <h3 className="mb-1 text-sm font-semibold uppercase tracking-wide text-slate-500">
+                Laatst ontvangen GPS-record
+              </h3>
+              <p className="mb-3 text-xs text-slate-400">
+                Wordt ook bijgewerkt zolang het apparaat nog niet gekoppeld is.
+              </p>
+              {detail.lastRecord ? (
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                  <div><dt className="text-slate-400">Ontvangen</dt>
+                    <dd>{typeof detail.lastRecord.receivedAt === "string" ? formatDateTime(detail.lastRecord.receivedAt) : "—"}</dd></div>
+                  <div><dt className="text-slate-400">Recordtijd</dt>
+                    <dd>{typeof detail.lastRecord.timestamp === "string" ? formatDateTime(detail.lastRecord.timestamp) : "—"}</dd></div>
+                  <div><dt className="text-slate-400">Positie</dt>
+                    <dd className="font-mono text-xs">
+                      {detail.lastRecord.hasFix === false
+                        ? "geen GPS-fix"
+                        : `${Number(detail.lastRecord.latitude ?? 0).toFixed(5)}, ${Number(detail.lastRecord.longitude ?? 0).toFixed(5)}`}
+                    </dd></div>
+                  <div><dt className="text-slate-400">Snelheid</dt>
+                    <dd>{detail.lastRecord.speedMps != null ? `${Math.round(Number(detail.lastRecord.speedMps) * 3.6)} km/u` : "—"}</dd></div>
+                  <div><dt className="text-slate-400">Satellieten</dt>
+                    <dd>{detail.lastRecord.satellites != null ? String(detail.lastRecord.satellites) : "—"}</dd></div>
+                  <div><dt className="text-slate-400">Koers</dt>
+                    <dd>{detail.lastRecord.heading != null ? `${Number(detail.lastRecord.heading)}°` : "—"}</dd></div>
+                </dl>
+              ) : (
+                <p className="text-sm text-slate-400">Nog geen record ontvangen.</p>
+              )}
+            </section>
+          )}
         </div>
 
         {/* Apparaat-metadata (read-only) */}
@@ -529,7 +692,11 @@ export default function TrackerDetailPanel({
             GPS-history (laatste {detail.recentPoints.length} punten)
           </h3>
           {detail.recentPoints.length === 0 ? (
-            <p className="text-sm text-slate-400">Nog geen GPS-punten ontvangen.</p>
+            <p className="text-sm text-slate-400">
+              {isDevice
+                ? "Nog geen GPS-geschiedenis: die ontstaat zodra het apparaat aan een voertuig is gekoppeld."
+                : "Nog geen GPS-punten ontvangen."}
+            </p>
           ) : (
             <div className="max-h-72 overflow-y-auto">
               <table className="w-full text-sm">

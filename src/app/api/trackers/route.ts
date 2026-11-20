@@ -1,10 +1,14 @@
-// Tracker-beheer (Phase 2): één uniforme lijst voor hardware + mobiel.
-// Trackers = IngestSource-records met identiteit (externalId); GpsDevice is
-// de hardware-sidecar. GET ondersteunt zoeken/filter/paginatie; POST blijft
-// de optionele handmatige aanmaak (auto-registratie is de default).
+// Tracker-beheer (Phase 2 + 3): één uniforme lijst voor hardware + mobiel.
+// Twee bronnen worden samengevoegd:
+//   1. IngestSource-rijen met identiteit (externalId) — voertuig mét tracker of
+//      mobiele tracker;
+//   2. GpsDevice-rijen ZONDER voertuigkoppeling — een apparaat dat via IMEI is
+//      ontdekt en waarvoor (bewust) geen fictief voertuig is aangemaakt.
+// GET ondersteunt zoeken/filter/paginatie; POST blijft de optionele handmatige
+// aanmaak (auto-discovery is de default).
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { requireAuth } from "@/lib/api-helpers";
+import { requireAuth, deviceVerificationStatus } from "@/lib/api-helpers";
 import { z } from "zod";
 import { sourceTrackingState, liveSpeedKmh, deviceConnectionState } from "@/lib/tracking-state";
 
@@ -40,6 +44,64 @@ function searchFilter(q: string) {
   };
 }
 
+/** Apparaat-velden in hetzelfde shape als een source-tracker. */
+function deviceToTracker(d: {
+  id: string;
+  imei: string | null;
+  label: string | null;
+  brand: string | null;
+  model: string | null;
+  protocol: string | null;
+  status: string;
+  vehicleId: string | null;
+  lastSeenAt: Date | null;
+  lastFixAt: Date | null;
+  createdAt: Date;
+  lastLat: number | null;
+  lastLon: number | null;
+  lastSpeedMps: number | null;
+  lastRecordCount: number;
+  vehicle: { id: string; name: string; displayName: string | null; licensePlate: string | null } | null;
+}) {
+  const state = deviceConnectionState(d.lastSeenAt, d.status);
+  const verificationStatus = deviceVerificationStatus(d);
+  const label = d.label?.trim() || (d.imei ? `Apparaat ${d.imei.slice(-6)}` : "Onbekend apparaat");
+  const lastSeen = d.lastSeenAt ?? d.createdAt;
+  return {
+    id: d.id,
+    recordType: "device" as const,
+    name: label,
+    displayName: label,
+    externalId: d.imei,
+    sourceType: "hardware",
+    verificationStatus,
+    connectionState: state,
+    lastSeen: lastSeen.toISOString(),
+    firstSeenAt: d.createdAt.toISOString(),
+    latitude: d.lastLat,
+    longitude: d.lastLon,
+    speedKmh: liveSpeedKmh(state, d.lastSpeedMps),
+    metadata: null,
+    deviceMetadata: null,
+    licensePlate: d.vehicle?.licensePlate ?? null,
+    description: null,
+    iconEmoji: "📡",
+    vehicleId: d.vehicle?.id ?? null,
+    vehicleName: d.vehicle ? (d.vehicle.displayName ?? d.vehicle.name) : null,
+    hardware: {
+      id: d.id,
+      imei: d.imei,
+      status: d.status,
+      brand: d.brand,
+      model: d.model,
+      protocol: d.protocol,
+      label: d.label,
+      lastRecordCount: d.lastRecordCount,
+      lastFixAt: d.lastFixAt?.toISOString() ?? null,
+    },
+  };
+}
+
 export async function GET(req: NextRequest) {
   const { auth, res } = await requireAuth();
   if (res) return res;
@@ -52,79 +114,138 @@ export async function GET(req: NextRequest) {
   const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 50) || 50, 1), 100);
   const offset = Math.max(Number(url.searchParams.get("offset") ?? 0) || 0, 0);
 
+  const isAdmin = auth!.user.role === "admin";
+  const ownerFilter = isAdmin ? {} : { ownerUserId: auth!.user.id };
+
   const where = {
     deletedAt: null,
-    // Multi-tenancy: admin alles, gebruiker alleen eigen trackers
-    ...(auth!.user.role === "admin" ? {} : { ownerUserId: auth!.user.id }),
+    ...ownerFilter,
     ...(sourceType && sourceType !== "all" ? { sourceType } : {}),
     ...(verification ? { verificationStatus: verification } : {}),
     ...(q ? searchFilter(q) : {}),
   };
 
-  const [total, rows] = await Promise.all([
+  // Apparaat-rijen zonder voertuig: alleen relevant als we hardware tonen.
+  const includeDevices =
+    !sourceType || sourceType === "all" || sourceType === "hardware";
+
+  const deviceAnd: Array<Record<string, unknown>> = [
+    // Alleen apparaten zonder (geldige) voertuigkoppeling: gekoppelde
+    // apparaten horen bij hun IngestSource-rij en worden daar getoond.
+    { OR: [{ vehicleId: null }, { vehicle: { deletedAt: { not: null } } }] },
+  ];
+  if (q) {
+    deviceAnd.push({
+      OR: [
+        { imei: { contains: q } },
+        { label: { contains: q, mode: "insensitive" } },
+        { brand: { contains: q, mode: "insensitive" } },
+        { model: { contains: q, mode: "insensitive" } },
+      ],
+    });
+  }
+  // Zelfde verificatiefilter als bij sources (afgeleid uit status + koppeling).
+  if (verification === "verified") {
+    deviceAnd.push({ AND: [{ status: { not: "revoked" } }, { vehicleId: { not: null } }] });
+  } else if (verification === "revoked") {
+    deviceAnd.push({ status: "revoked" });
+  } else if (verification === "unverified") {
+    deviceAnd.push({ AND: [{ status: { not: "revoked" } }, { vehicleId: null }] });
+  }
+  const deviceWhere = {
+    deletedAt: null,
+    ...ownerFilter,
+    AND: deviceAnd,
+  };
+
+  const [sourceTotal, rows, deviceTotal, deviceRows] = await Promise.all([
     prisma.ingestSource.count({ where }),
     prisma.ingestSource.findMany({
       where,
       orderBy: { receivedAt: "desc" },
-      take: limit,
-      skip: offset,
+      take: limit + offset,
       include: { devices: { where: { deletedAt: null }, take: 1 } },
     }),
+    includeDevices
+      ? prisma.gpsDevice.count({ where: deviceWhere })
+      : Promise.resolve(0),
+    includeDevices
+      ? prisma.gpsDevice.findMany({
+          where: deviceWhere,
+          orderBy: [{ lastSeenAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
+          take: limit + offset,
+          include: { vehicle: { select: { id: true, name: true, displayName: true, licensePlate: true } } },
+        })
+      : Promise.resolve([]),
   ]);
 
-  // Verbindingsfilter gebeurt in memory (gecomputeerde staat, drempels uit
-  // config); small genoeg na serverse paginatie.
-  const items = rows
-    .map((t) => {
-      const device = t.devices[0] ?? null;
-      const state = device
-        ? deviceConnectionState(t.receivedAt, device.status)
-        : sourceTrackingState(t);
-      return {
-        id: t.id,
-        name: t.name,
-        displayName: t.displayName,
-        externalId: t.externalId,
-        sourceType: t.sourceType,
-        verificationStatus: t.verificationStatus,
-        connectionState: state,
-        lastSeen: t.receivedAt.toISOString(),
-        firstSeenAt: (t.firstSeenAt ?? t.createdAt).toISOString(),
-        latitude: t.latitude,
-        longitude: t.longitude,
-        speedKmh: liveSpeedKmh(state, t.speedMps),
-        metadata: t.metadata ?? null,
-        deviceMetadata: t.deviceMetadata ?? null,
-        licensePlate: t.licensePlate,
-        description: t.description,
-        iconEmoji: t.iconEmoji,
-        hardware: device
-          ? {
-              imei: device.imei,
-              status: device.status,
-              brand: device.brand,
-              model: device.model,
-              protocol: device.protocol,
-              label: device.label,
-              lastRecordCount: device.lastRecordCount,
-            }
-          : null,
-      };
-    })
+  const sourceItems = rows.map((t) => {
+    const device = t.devices[0] ?? null;
+    const state = device
+      ? deviceConnectionState(t.receivedAt, device.status)
+      : sourceTrackingState(t);
+    return {
+      id: t.id,
+      recordType: "source" as const,
+      name: t.name,
+      displayName: t.displayName,
+      externalId: t.externalId,
+      sourceType: t.sourceType,
+      verificationStatus: t.verificationStatus,
+      connectionState: state,
+      lastSeen: t.receivedAt.toISOString(),
+      firstSeenAt: (t.firstSeenAt ?? t.createdAt).toISOString(),
+      latitude: t.latitude,
+      longitude: t.longitude,
+      speedKmh: liveSpeedKmh(state, t.speedMps),
+      metadata: t.metadata ?? null,
+      deviceMetadata: t.deviceMetadata ?? null,
+      licensePlate: t.licensePlate,
+      description: t.description,
+      iconEmoji: t.iconEmoji,
+      vehicleId: t.sourceType === "mobile" ? null : t.id,
+      vehicleName: t.sourceType === "mobile" ? null : (t.displayName ?? t.name),
+      hardware: device
+        ? {
+            id: device.id,
+            imei: device.imei,
+            status: device.status,
+            brand: device.brand,
+            model: device.model,
+            protocol: device.protocol,
+            label: device.label,
+            lastRecordCount: device.lastRecordCount,
+            lastFixAt: device.lastFixAt?.toISOString() ?? null,
+          }
+        : null,
+    };
+  });
+
+  const deviceItems = deviceRows.map(deviceToTracker);
+
+  // Samenvoegen + serverse paginatie: beide bronnen klein (wagenpark 10-40),
+  // vóór het samenvoegen beperkt opgehaald tot limit+offset.
+  const merged = [...sourceItems, ...deviceItems]
+    .sort((a, b) => (a.lastSeen < b.lastSeen ? 1 : a.lastSeen > b.lastSeen ? -1 : 0));
+
+  const items = merged
     .filter((t) => {
       if (!connection || connection === "all") return true;
       if (connection === "online") return t.connectionState === "online";
       if (connection === "offline") return t.connectionState === "offline" || t.connectionState === "revoked";
       if (connection === "stale") return t.connectionState === "stale" || t.connectionState === "unknown";
       return true;
-    });
+    })
+    .slice(offset, offset + limit);
+
+  const total = sourceTotal + deviceTotal;
 
   return NextResponse.json({
     trackers: items,
     total,
     limit,
     offset,
-    hasMore: offset + rows.length < total,
+    hasMore: offset + items.length < total,
   });
 }
 

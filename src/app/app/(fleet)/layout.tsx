@@ -7,33 +7,57 @@ import { useEffect, useState, useCallback } from "react";
 
 type NavItem = { href: string; label: string; icon: string };
 
+// Vier hoofdsecties — desktop-sidebar, mobiele overlay én bottom-nav
+// renderen allemaal uit deze lijst (zelfde volgorde). De overige pagina's
+// (kaart, historie, instellingen, …) blijven via directe URL bereikbaar,
+// maar zijn geen hoofdsectie meer.
 const NAV_ITEMS: NavItem[] = [
   { href: "/app", label: "Dashboard", icon: "🏠" },
   { href: "/app/vehicles", label: "Voertuigen", icon: "🚗" },
   { href: "/app/persons", label: "Personen", icon: "👥" },
-  { href: "/app/devices", label: "Trackers", icon: "📡" },
-  { href: "/app/apikeys", label: "API Keys", icon: "🔑" },
-  { href: "/app/map", label: "Kaart", icon: "🗺️" },
-  { href: "/app/history", label: "Historie", icon: "📜" },
-  { href: "/app/rules", label: "Regels", icon: "📏" },
-  { href: "/app/alerts", label: "Alerts", icon: "🚨" },
-  { href: "/app/geofences", label: "Geofences", icon: "⬡" },
-  { href: "/app/locations", label: "Locaties & Routes", icon: "📍" },
-  { href: "/app/tasks", label: "Taken", icon: "✅" },
-  { href: "/app/reports", label: "Rapporten", icon: "📈" },
-  { href: "/app/trash", label: "Prullenbak", icon: "🗑️" },
-  { href: "/app/settings", label: "Instellingen", icon: "⚙️" },
+  { href: "/app/devices", label: "GPS-apparaten", icon: "📡" },
 ];
 
-// Mobiele bottom-nav: tracking-kern (dashboard, trackers, kaart, historie) —
-// niet de eerste 4 van de desktop-volgorde; op een telefoon wil je vóórál
-// kaart en trackers binnen handbereik.
-const MOBILE_NAV = [
-  NAV_ITEMS[0], // Dashboard
-  NAV_ITEMS.find((i) => i.href === "/app/devices")!, // Trackers
-  NAV_ITEMS.find((i) => i.href === "/app/map")!, // Kaart
-  NAV_ITEMS.find((i) => i.href === "/app/history")!, // Historie
+// Mobiele bottom-nav: exact dezelfde vier items, zelfde volgorde.
+const MOBILE_NAV = NAV_ITEMS;
+
+// Admin-hulpmiddelen onder de hoofdnavigatie (niet in de bottom-nav).
+const FOOTER_LINKS: { href: string; label: string }[] = [
+  { href: "/app/settings", label: "Instellingen" },
+  { href: "/app/trash", label: "Prullenbak" },
 ];
+
+/** Stille admin-links onder de nav (desktop-sidebar + mobiele overlay). */
+function NavFooterLinks({
+  pathname,
+  className = "",
+}: {
+  pathname: string;
+  className?: string;
+}) {
+  return (
+    <div className={`px-2.5 ${className}`}>
+      {FOOTER_LINKS.map((item) => {
+        const active =
+          pathname === item.href || pathname.startsWith(item.href + "/");
+        return (
+          <Link
+            key={item.href}
+            href={item.href}
+            className={`block rounded-lg px-3 py-1 text-[11px] transition-colors ${
+              active
+                ? "text-slate-300"
+                : "text-slate-500 hover:bg-slate-800 hover:text-slate-300"
+            }`}
+            aria-current={active ? "page" : undefined}
+          >
+            {item.label}
+          </Link>
+        );
+      })}
+    </div>
+  );
+}
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -188,6 +212,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
+        <NavFooterLinks pathname={pathname} className="pb-2" />
+
         <div className="app-user border-t border-slate-800 px-3 py-3">
           <div className="mb-2 flex min-w-0 items-center gap-2.5 px-1">
             <span className="app-avatar">{me?.username?.slice(0, 1).toUpperCase() ?? "?"}</span>
@@ -254,6 +280,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 </Link>
               );
             })}
+            <NavFooterLinks pathname={pathname} className="mt-1 pb-0.5" />
             <button
               onClick={logout}
               className="app-logout mt-2 flex w-full items-center gap-2 rounded-lg border-t border-slate-800 px-3 py-2.5 text-[13px] text-slate-400"

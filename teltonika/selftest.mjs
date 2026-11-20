@@ -45,26 +45,32 @@ function gpsRecord(ts, lat, lon) {
   return buf
 }
 
-// Codec 8-record: gps(24) + eventId(2) + totalIO(1)=2 + n1=2 (id+val pairs) + n2/n4/n8 leeg
+// Codec 8-record: gps(24) + eventId(1) + totalIO(1) + N1=2 [(id,val)x2] + N2/N4/N8 leeg
+// Let op: bij codec 8 is Event IoID 1 byte en is elke IO-count 1 byte.
 const codec8Record = Buffer.concat([
   gpsRecord(new Date('2026-11-04T12:00:00Z').getTime(), 52.37024, 4.895154),
-  Buffer.from([0x00, 0x01]), // event id
+  Buffer.from([0x00]), // event id (1 byte)
   Buffer.from([0x02]), // total IO = 2
-  Buffer.from([0x02, 0x15, 0x01, 0x02, 0x00]), // n1=2: (0x15=1)(0x02=0)
-  Buffer.from([0x00]), // n2
-  Buffer.from([0x00]), // n4
-  Buffer.from([0x00]), // n8
+  Buffer.from([0x02, 0x15, 0x01, 0x02, 0x00]), // N1=2: (0x15=1)(0x02=0)
+  Buffer.from([0x00]), // N2
+  Buffer.from([0x00]), // N4
+  Buffer.from([0x00]), // N8
 ])
 const codec8Payload = Buffer.concat([Buffer.from([0x08, 0x01]), codec8Record, Buffer.from([0x01])])
 
-// Codec 8E-record: gps(24) + eventId(2) + totalIO(1) + n1=1 + n2/n4/n8 leeg + nX=1 (id+len+value)
+// Codec 8E-record: gps(24) + eventId(2) + totalIO(2) + N1(2)+items + N2/N4/N8(2) + NX(2)+items.
+// Let op: bij codec 8 Extended zijn Event IoID EN alle IO-counts 2 bytes.
 const codec8ERecord = Buffer.concat([
   gpsRecord(new Date('2026-11-04T12:05:00Z').getTime(), 52.3676, 4.9041),
-  Buffer.from([0x00, 0x00]),
-  Buffer.from([0x02]), // total IO
-  Buffer.from([0x01, 0x15, 0x01]), // n1=1: id 0x15 = 1
-  Buffer.from([0x00, 0x00, 0x00]), // n2/n4/n8 leeg
-  Buffer.from([0x01, 0xF1, 0x02, 0xAB, 0xCD]), // nX=1: id 0xF1, lengte 2, waarde ABCD
+  Buffer.from([0x00, 0x00]), // event id (2 bytes)
+  Buffer.from([0x00, 0x02]), // total IO (2 bytes) = 2
+  Buffer.from([0x00, 0x01]), // N1 (2 bytes) = 1
+  Buffer.from([0x00, 0x15, 0x01]), // id 0x0015 = 1
+  Buffer.from([0x00, 0x00]), // N2 = 0
+  Buffer.from([0x00, 0x00]), // N4 = 0
+  Buffer.from([0x00, 0x00]), // N8 = 0
+  Buffer.from([0x00, 0x01]), // NX = 1
+  Buffer.from([0x00, 0xF1, 0x00, 0x02, 0xAB, 0xCD]), // id 0x00F1, lengte 2, waarde ABCD
 ])
 const codec8EPayload = Buffer.concat([Buffer.from([0x8e, 0x01]), codec8ERecord, Buffer.from([0x01])])
 

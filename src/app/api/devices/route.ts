@@ -2,7 +2,7 @@
 // Devices hebben een unieke IMEI en een autorisatie-status (pending/active/revoked).
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { requireAuth } from "@/lib/api-helpers";
+import { requireAuth, findOwnedVehicle } from "@/lib/api-helpers";
 import { deviceConnectionState, liveSpeedKmh, lastKnownSpeedKmh } from "@/lib/tracking-state";
 import { z } from "zod";
 
@@ -130,11 +130,9 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Voertuig bestaat (indien opgegeven)
+  // Voertuig bestaat (indien opgegeven) en is van de gebruiker (tenancy)
   if (d.vehicleId) {
-    const vehicle = await prisma.ingestSource.findFirst({
-      where: { id: d.vehicleId, deletedAt: null },
-    });
+    const vehicle = await findOwnedVehicle(d.vehicleId, auth!);
     if (!vehicle) {
       return NextResponse.json({ error: "Voertuig niet gevonden" }, { status: 404 });
     }

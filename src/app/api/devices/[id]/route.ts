@@ -3,7 +3,7 @@
 // Multi-tenancy: non-admin mag alleen eigen apparaten (ownerUserId) beheren.
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { requireAuth, jsonError } from "@/lib/api-helpers";
+import { requireAuth, jsonError, findOwnedVehicle } from "@/lib/api-helpers";
 import { z } from "zod";
 
 const patchSchema = z.object({
@@ -76,27 +76,49 @@ export async function PATCH(
       // Koppel (of ontkoppel) aan een voertuig (US-06/US-12)
       if (d.vehicleId === undefined) return jsonError("vehicleId vereist voor assign", 400);
       if (d.vehicleId) {
-        const vehicle = await prisma.ingestSource.findFirst({
-          where: { id: d.vehicleId, deletedAt: null },
-        });
+        const vehicle = await findOwnedVehicle(d.vehicleId, auth!);
         if (!vehicle) return jsonError("Voertuig niet gevonden", 404);
+        // Geen dubbele koppeling: één actief GPS-apparaat per voertuig.
+        const other = await prisma.gpsDevice.findFirst({
+          where: { vehicleId: d.vehicleId, deletedAt: null, id: { not: id } },
+          select: { id: true, label: true, imei: true },
+        });
+        if (other) {
+          return jsonError(
+            `Dit voertuig heeft al een GPS-apparaat (${other.label ?? other.imei ?? other.id}). Ontkoppel dat eerst.`,
+            409
+          );
+        }
+        if (device.status === "revoked") {
+          return jsonError("Dit apparaat is ingetrokken. Activeer het eerst.", 409);
+        }
       }
       const updated = await prisma.gpsDevice.update({
         where: { id },
         data: {
           vehicleId: d.vehicleId ?? null,
           assignedAt: d.vehicleId ? new Date() : null,
+          // Koppelen = admin-pairing: apparaat wordt 'geverifieerd' zodra het
+          // aan een voertuig hangt.
+          ...(d.vehicleId && device.status !== "revoked"
+            ? { status: "active", authorizedAt: device.authorizedAt ?? new Date() }
+            : {}),
         },
       });
       return NextResponse.json({
         id: updated.id,
         imei: updated.imei,
         vehicleId: updated.vehicleId,
+        status: updated.status,
       });
     }
 
     default: {
       // update: velden bijwerken
+      if (d.vehicleId !== undefined && d.vehicleId) {
+        const vehicle = await findOwnedVehicle(d.vehicleId, auth!);
+        if (!vehicle) return jsonError("Voertuig niet gevonden", 404);
+      }
       const updated = await prisma.gpsDevice.update({
         where: { id },
         data: {

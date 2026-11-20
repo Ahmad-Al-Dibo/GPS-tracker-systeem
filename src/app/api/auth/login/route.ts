@@ -9,18 +9,13 @@ import { createSession } from "@/lib/auth-session";
 import { logger } from "@/lib/logger";
 import { logAudit } from "@/lib/audit";
 import { createRateLimiter } from "@/lib/rate-limit";
+import { clientIp } from "@/lib/client-ip";
 
 const WINDOW_MS = 15 * 60_000;
 const MAX_PER_IDENTIFIER = 5;
 const MAX_PER_IP = 20;
 
 const limiter = createRateLimiter(WINDOW_MS);
-
-function clientIp(req: NextRequest): string {
-  const fwd = req.headers.get("x-forwarded-for");
-  if (fwd) return fwd.split(",")[0]!.trim();
-  return req.headers.get("x-real-ip") ?? "unknown";
-}
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);

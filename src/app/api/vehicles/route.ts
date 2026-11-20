@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
+import { computeSignalStatus, signalStatusLabel } from "@/lib/tracking-state";
 import { z } from "zod";
 
 const vehicleSchema = z.object({
@@ -25,30 +26,69 @@ const vehicleSchema = z.object({
   trackerSource: z.enum(["physical", "app"]).default("app"),
 });
 
-export async function GET() {
+// Paginatie-standaard; bestaande callers sturen geen params en krijgen
+// dezelfde lijst als voorheen (limit is ruim genoeg voor hele vloten).
+const DEFAULT_LIMIT = 200;
+const MAX_LIMIT = 1000;
+
+function parseLimit(raw: string | null): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 1) return DEFAULT_LIMIT;
+  return Math.min(Math.floor(n), MAX_LIMIT);
+}
+
+function parseOffset(raw: string | null): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 1) return 0;
+  return Math.floor(n);
+}
+
+export async function GET(req: NextRequest) {
   const { auth, res } = await requireAuth();
   if (res) return res;
 
-  // Soft delete: verwijderde voertuigen en gekoppelde verwijderde personen tonen
-  const vehicles = await prisma.ingestSource.findMany({
-    where: {
-      deletedAt: null,
-      // Multi-tenancy: admin alles, gebruiker alleen eigen voertuigen
-      ...(auth!.user.role === "admin" ? {} : { ownerUserId: auth!.user.id }),
-    },
-    include: {
-      persons: {
-        where: { person: { deletedAt: null } },
-        include: {
-          person: { select: { id: true, name: true } },
-        },
-      },
-    },
-    orderBy: { createdAt: "desc" },
-  });
+  const limit = parseLimit(req.nextUrl.searchParams.get("limit"));
+  const offset = parseOffset(req.nextUrl.searchParams.get("offset"));
 
-  return NextResponse.json({
-    vehicles: vehicles.map((v) => ({
+  // Soft delete: verwijderde voertuigen en gekoppelde verwijderde personen tonen
+  const where = {
+    deletedAt: null,
+    // Multi-tenancy: admin alles, gebruiker alleen eigen voertuigen
+    ...(auth!.user.role === "admin" ? {} : { ownerUserId: auth!.user.id }),
+  };
+
+  const [vehicles, total] = await Promise.all([
+    prisma.ingestSource.findMany({
+      where,
+      include: {
+        persons: {
+          where: { person: { deletedAt: null } },
+          include: {
+            person: { select: { id: true, name: true } },
+          },
+        },
+        // Eén actief apparaat per voertuig (laatste communicatie/positie)
+        devices: { where: { deletedAt: null }, take: 1 },
+      },
+      orderBy: { createdAt: "desc" },
+      take: limit,
+      skip: offset,
+    }),
+    prisma.ingestSource.count({ where }),
+  ]);
+
+  const mapped = vehicles.map((v) => {
+    const device = v.devices[0] ?? null;
+    // Laatste data = meest recente van voertuig-record en apparaat
+    const lastDataAt =
+      device?.lastSeenAt && device.lastSeenAt.getTime() > v.receivedAt.getTime()
+        ? device.lastSeenAt
+        : v.receivedAt;
+    // Fix zowel op het voertuig- als op het apparaatrecord
+    const hasFix = v.latitude != null || device?.lastLat != null;
+    const trackingState = computeSignalStatus({ lastDataAt, hasFix });
+
+    return {
       id: v.id,
       name: v.name,
       displayName: v.displayName ?? v.name,
@@ -75,6 +115,12 @@ export async function GET() {
       longitude: v.longitude,
       speedMps: v.speedMps,
       speedKmh: v.speedMps != null ? Math.round(v.speedMps * 3.6 * 10) / 10 : null,
+      // Signaalstatus (dashboard): centraal berekend + NL-label
+      trackingState,
+      status: trackingState,
+      statusLabel: signalStatusLabel(trackingState),
+      moving: trackingState === "recent" && (v.speedMps ?? 0) >= 1,
+      lastUpdateAt: lastDataAt.toISOString(),
       sampledAt: v.sampledAt?.toISOString() ?? null,
       receivedAt: v.receivedAt.toISOString(),
       persons: v.persons.map((p) => ({
@@ -82,7 +128,17 @@ export async function GET() {
         name: p.person.name,
       })),
       createdAt: v.createdAt.toISOString(),
-    })),
+    };
+  });
+
+  // Backwards compatible: bovenop de vertrouwde `vehicles`-array nu ook
+  // paginatie-metadata (bestaande callers negeren die).
+  return NextResponse.json({
+    vehicles: mapped,
+    total,
+    limit,
+    offset,
+    hasMore: offset + mapped.length < total,
   });
 }
 

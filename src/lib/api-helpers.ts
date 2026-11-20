@@ -1,6 +1,6 @@
 // JSON-responses + auth-guards voor API-routes
 import { NextResponse } from "next/server";
-import type { IngestSource } from "@prisma/client";
+import type { IngestSource, GpsDevice } from "@prisma/client";
 import { getAuth, type AuthContext } from "@/lib/auth-session";
 import { prisma } from "@/lib/db";
 
@@ -32,20 +32,71 @@ export async function requireAdmin(): Promise<
 }
 
 /** Vereist sessie + beheer op een tracker (admin óf eigenaar) en geeft de
- * tracker-rij mee — dezelfde regel voor elke tracker-route (geen IDOR). */
+ * tracker-rij mee — dezelfde regel voor elke tracker-route (geen IDOR).
+ *
+ * Een "tracker" kan twee dingen zijn:
+ *  - `source`  : een IngestSource-rij (voertuig mét tracker-identiteit, of een
+ *                mobiele tracker);
+ *  - `device`  : een GpsDevice-rij ZONDER voertuigkoppeling — een net via IMEI
+ *                ontdekt apparaat waarvoor (bewust) geen voertuig is aangemaakt.
+ * Precies één van beide is gevuld. */
 export async function requireTrackerAccess(trackerId: string): Promise<
-  | { auth: AuthContext; source: IngestSource; res?: undefined }
-  | { auth?: undefined; source?: undefined; res: NextResponse }
+  | { auth: AuthContext; source: IngestSource | null; device: GpsDevice | null; res?: undefined }
+  | { auth?: undefined; source?: undefined; device?: undefined; res: NextResponse }
 > {
   const result = await requireAuth();
   if (result.res) return { res: result.res };
   const auth = result.auth!;
+
   const source = await prisma.ingestSource.findUnique({ where: { id: trackerId } });
-  if (!source || source.deletedAt) {
-    return { res: jsonError("Niet gevonden", 404) };
+  if (source) {
+    if (source.deletedAt) return { res: jsonError("Niet gevonden", 404) };
+    if (auth.user.role !== "admin" && source.ownerUserId !== auth.user.id) {
+      return { res: jsonError("Geen toegang", 403) };
+    }
+    return { auth, source, device: null };
   }
-  if (auth.user.role !== "admin" && source.ownerUserId !== auth.user.id) {
-    return { res: jsonError("Geen toegang", 403) };
+
+  const device = await prisma.gpsDevice.findUnique({ where: { id: trackerId } });
+  if (device) {
+    if (device.deletedAt) return { res: jsonError("Niet gevonden", 404) };
+    if (auth.user.role !== "admin" && device.ownerUserId !== auth.user.id) {
+      return { res: jsonError("Geen toegang", 403) };
+    }
+    return { auth, source: null, device };
   }
-  return { auth, source };
+
+  return { res: jsonError("Niet gevonden", 404) };
+}
+
+/**
+ * Zoekt een voertuig op ID met tenancy-controle: niet-admins krijgen alleen
+ * hun eigen voertuigen (ownerUserId). Retourneert null bij niet-gevonden,
+ * verwijderd, of niet-eigen — bewust identiek zodat er geen bestaan-orakel
+ * ontstaat (IDOR-fix, zie docs/audits/CODE-REVIEW-2026-11-19.md #2).
+ */
+export async function findOwnedVehicle(
+  vehicleId: string,
+  auth: AuthContext
+): Promise<IngestSource | null> {
+  return prisma.ingestSource.findFirst({
+    where: {
+      id: vehicleId,
+      deletedAt: null,
+      ...(auth.user.role === "admin" ? {} : { ownerUserId: auth.user.id }),
+    },
+  });
+}
+
+/** Afgeleide verificatiestatus voor apparaat-rijen (zonder IngestSource):
+ *  - `revoked`    : ingetrokken door de beheerder;
+ *  - `verified`   : gekoppeld aan een voertuig (admin-pairing);
+ *  - `unverified` : nieuw / nog niet gekoppeld. */
+export function deviceVerificationStatus(device: {
+  status: string;
+  vehicleId: string | null;
+}): "unverified" | "verified" | "revoked" {
+  if (device.status === "revoked") return "revoked";
+  if (device.vehicleId) return "verified";
+  return "unverified";
 }

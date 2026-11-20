@@ -92,7 +92,8 @@ export function useIngestSources(intervalMs: number | null = 5000) {
   return { sources: data ?? [], error, reload };
 }
 
-/** Voertuiglijst uit /api/vehicles (dashboard; bevat personen/kenteken). */
+/** Voertuiglijst uit /api/vehicles (dashboard; bevat personen/kenteken).
+ * `loading` = nog nooit een resultaat (data én error nog null). */
 export function useVehicleList(intervalMs: number | null = 10_000) {
   const { data, error, reload } = usePoll<VehicleSourceRow[]>(
     async (signal) => {
@@ -104,7 +105,7 @@ export function useVehicleList(intervalMs: number | null = 10_000) {
     },
     intervalMs
   );
-  return { vehicles: data ?? [], error, reload };
+  return { vehicles: data ?? [], loading: data == null && !error, error, reload };
 }
 
 export type MapLayers = {

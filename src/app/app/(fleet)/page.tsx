@@ -1,16 +1,21 @@
 "use client";
 
-// Dashboard — overzicht met stats, kaart (voertuigen + geofences + locaties)
-// en recente activiteit
-import { useCallback, useEffect, useMemo, useState } from "react";
+// Dashboard — kaart-first overzicht: grote kaart met de voertuigen ernaast.
+// Onder lg staat de kaart boven en scrollt de voertuigenlijst eronder.
+import { useCallback, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import MapFilterControl from "@/components/map-filters";
 import { useMapFilters, applyLocationFilters } from "@/lib/map-filters";
-import { toMapVehicles } from "@/lib/map-data";
+import { toMapVehicles, type VehicleSourceRow } from "@/lib/map-data";
 import { useVehicleList, useMapLayers } from "@/lib/use-map-data";
 import { ErrorBanner } from "@/components/ui";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatTime } from "@/lib/format";
+import {
+  SIGNAL_STATUS_TONE,
+  signalStatusLabel,
+  type SignalStatus,
+} from "@/lib/tracking-state";
 
 const TrackingMap = dynamic(() => import("@/components/tracking-map"), {
   ssr: false,
@@ -21,38 +26,64 @@ const TrackingMap = dynamic(() => import("@/components/tracking-map"), {
   ),
 });
 
-type Overview = {
-  totalVehicles: number;
-  online: number;
-  offline: number;
-  moving: number;
-  openEvents: number;
-  openTasks: number;
-  recentEvents: {
-    id: string;
-    vehicleName: string;
-    ruleName: string;
-    severity: string;
-    startTime: string;
-  }[];
+/** /api/vehicles-rij met de dashboard-velden uit de centrale helper. */
+type DashboardVehicle = VehicleSourceRow & {
+  statusLabel?: string | null;
+  lastUpdateAt?: string | null;
 };
 
-const sevIcon: Record<string, string> = {
-  info: "ℹ️",
-  warning: "⚠️",
-  critical: "🚨",
+/** Kleurtoon → vaste klassen (één plek voor de statuskleuren). */
+const TONE_CLASS: Record<
+  "ok" | "warn" | "muted" | "info",
+  { dot: string; pill: string }
+> = {
+  ok: { dot: "bg-emerald-500", pill: "bg-emerald-100 text-emerald-700" },
+  warn: { dot: "bg-amber-500", pill: "bg-amber-100 text-amber-700" },
+  muted: { dot: "bg-slate-400", pill: "bg-slate-100 text-slate-600" },
+  info: { dot: "bg-sky-500", pill: "bg-sky-100 text-sky-700" },
 };
+
+/** Ruwe API-status → SignalStatus (veilig bij ontbrekende/oude waarden). */
+function toSignalStatus(status: string): SignalStatus {
+  return status === "recent" || status === "stale" || status === "no_fix"
+    ? status
+    : "offline";
+}
+
+/** Snelheid tonen alleen wanneer het voertuig beweegt; anders een streepje. */
+function speedText(v: DashboardVehicle): string {
+  return v.moving && v.speedKmh != null ? `${v.speedKmh} km/u` : "—";
+}
+
+/** Laatste update (voorkeur voor het door de API berekende lastUpdateAt). */
+function lastUpdate(v: DashboardVehicle): string | null {
+  return v.lastUpdateAt ?? v.receivedAt ?? v.sampledAt ?? null;
+}
+
+/** Gekleurde statuspil met stipje op basis van de centrale tonen-map. */
+function StatusPill({ status, label }: { status: SignalStatus; label: string }) {
+  const tone = TONE_CLASS[SIGNAL_STATUS_TONE[status]];
+  return (
+    <span
+      className={`flex flex-none items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${tone.pill}`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${tone.dot}`} aria-hidden="true" />
+      {label}
+    </span>
+  );
+}
 
 export default function OverviewPage() {
   const router = useRouter();
-  const [data, setData] = useState<Overview | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  // Voertuigen (10s) + kaartlagen (10s) via gedeelde hooks; overview haalt
-  // de pagina zelf op (dashboard-specifieke statistieken).
-  const { vehicles, error: vehiclesError } = useVehicleList(10_000);
+  // Voertuigen (10s) + kaartlagen (10s) via gedeelde hooks; het dashboard
+  // toont geen eigen statistieken meer — de kaart is de kern.
+  const { vehicles, loading, error: vehiclesError } = useVehicleList(10_000);
   const { zones, locations: layerLocations, error: layersError } = useMapLayers(10_000);
+
+  const rows: DashboardVehicle[] = vehicles;
+  const selected = selectedId ? (rows.find((v) => v.id === selectedId) ?? null) : null;
 
   // Kaartfilters: dashboard toont voertuigen + geofences + actieve locaties
   const { state: filterState, visible, toggle } = useMapFilters(
@@ -66,29 +97,25 @@ export default function OverviewPage() {
     }
   );
 
-  const loadOverview = useCallback(async () => {
-    try {
-      const res = await fetch("/api/overview", { cache: "no-store" });
-      if (!res.ok) throw new Error(`Fout ${res.status}`);
-      setData(await res.json());
-      setLoadError(null);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Netwerkfout");
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadOverview();
-    const t = setInterval(() => void loadOverview(), 10_000);
-    return () => clearInterval(t);
-  }, [loadOverview]);
-
   const visibleLocations = useMemo(
     () => applyLocationFilters(layerLocations, visible),
     [layerLocations, visible]
   );
 
-  const mapVehicles = useMemo(() => toMapVehicles(vehicles), [vehicles]);
+  const mapVehicles = useMemo(() => {
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return toMapVehicles(rows).map((m) => {
+      // Popup/label: naam + kenteken, en laatste update uit de API
+      const row = byId.get(m.id);
+      const plate = row?.licensePlate;
+      const updated = row ? lastUpdate(row) : null;
+      return {
+        ...m,
+        name: plate ? `${m.name} · ${plate}` : m.name,
+        observedAt: updated ?? m.observedAt,
+      };
+    });
+  }, [rows]);
 
   /** Rechtermuisknop → navigeer naar Locaties-module met selectie. */
   const onSaveAsLocation = useCallback(
@@ -103,49 +130,27 @@ export default function OverviewPage() {
     [router]
   );
 
-  const error = loadError ?? vehiclesError ?? layersError;
-
-  const stats = [
-    { label: "Voertuigen", value: data?.totalVehicles, icon: "🚗", color: "bg-blue-50 text-blue-600" },
-    { label: "Online", value: data?.online, icon: "🟢", color: "bg-green-50 text-green-600" },
-    { label: "Offline", value: data?.offline, icon: "🔴", color: "bg-red-50 text-red-600" },
-    { label: "Bewegend", value: data?.moving, icon: "▶️", color: "bg-emerald-50 text-emerald-600" },
-  ];
+  const error = vehiclesError ?? layersError;
 
   return (
-    <div className="p-4 lg:p-6">
-      <div className="mb-4 lg:mb-6">
+    <div className="flex h-full flex-col p-4 lg:p-6">
+      {/* Kop */}
+      <div className="mb-3 flex items-baseline justify-between gap-3 lg:mb-4">
         <h1 className="text-xl font-bold lg:text-2xl">Dashboard</h1>
-        <p className="text-sm text-slate-500">Live voertuiglocaties</p>
+        <p className="text-xs text-slate-500">
+          {loading ? "…" : `${rows.length} voertuigen`}
+        </p>
       </div>
 
-      <ErrorBanner>
-        {error} — getoonde gegevens zijn mogelijk verouderd.
-      </ErrorBanner>
+      {error && (
+        <ErrorBanner>
+          {error} — getoonde gegevens zijn mogelijk verouderd.
+        </ErrorBanner>
+      )}
 
-      {/* Stats */}
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:mb-6 lg:grid-cols-4 lg:gap-4">
-        {stats.map((s, i) => (
-          <div
-            key={s.label}
-            className={`stat-card rise rise-${i + 1} rounded-xl border border-slate-200 bg-white p-4 shadow-sm`}
-          >
-            <div className="flex items-center gap-3">
-              <span className={`flex h-11 w-11 items-center justify-center rounded-xl text-lg ${s.color}`}>
-                {s.icon}
-              </span>
-              <div className="min-w-0">
-                <p className="text-2xl font-bold tracking-tight text-slate-900">{s.value ?? "—"}</p>
-                <p className="truncate text-xs font-medium text-slate-500">{s.label}</p>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-[1fr_320px] lg:gap-6">
-        {/* Kaart */}
-        <div className="relative h-[350px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:h-[500px]">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row lg:gap-6">
+        {/* Kaart — vult op lg+, vaste hoogte onder lg */}
+        <section className="relative h-[55vh] min-h-[300px] shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:h-auto lg:min-h-0 lg:flex-1 lg:shrink">
           <TrackingMap
             vehicles={visible.vehicles ? mapVehicles : []}
             zones={visible.zones ? zones : []}
@@ -169,73 +174,97 @@ export default function OverviewPage() {
             }}
             onToggle={toggle}
           />
-        </div>
+        </section>
 
-        {/* Zijbalk */}
-        <div className="flex flex-col gap-4">
-          {/* Snelle info geselecteerd voertuig */}
-          {selectedId && (() => {
-            const v = vehicles.find((s) => s.id === selectedId);
-            if (!v) return null;
-            return (
-              <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="mb-2 flex items-center gap-2">
-                  <span className="text-xl">{v.iconEmoji}</span>
-                  <div>
-                    <p className="font-semibold text-slate-900">{v.displayName}</p>
-                    {v.licensePlate && (
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
-                        {v.licensePlate}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="space-y-1 text-xs text-slate-500">
-                  <p>{v.brand} {v.vehicleType}</p>
-                  {v.speedKmh != null && (
-                    <p className={v.moving ? "font-medium text-green-600" : ""}>
-                      {v.moving ? "▶" : "⏸"} {v.speedKmh} km/u
-                    </p>
-                  )}
-                  {v.persons && v.persons.length > 0 && (
-                    <p>👤 {v.persons.map((p) => p.name).join(", ")}</p>
-                  )}
-                </div>
+        {/* Voertuigenlijst — rechts op lg+, eronder op mobiel */}
+        <aside className="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:w-[320px] lg:flex-none">
+          <div className="border-b border-slate-200 px-3 py-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Voertuigen
+            </p>
+          </div>
+
+          {/* Compacte strip met de geselecteerde auto */}
+          {selected && (
+            <div className="border-b border-slate-200 bg-slate-50 px-3 py-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="truncate text-sm font-semibold text-slate-900">
+                  {selected.displayName || selected.name}
+                </p>
+                <StatusPill
+                  status={toSignalStatus(selected.status)}
+                  label={selected.statusLabel ?? signalStatusLabel(toSignalStatus(selected.status))}
+                />
               </div>
-            );
-          })()}
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
+                {selected.licensePlate && (
+                  <span className="rounded bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                    {selected.licensePlate}
+                  </span>
+                )}
+                <span className={selected.moving ? "font-medium text-slate-700" : ""}>
+                  {speedText(selected)}
+                </span>
+                <span title={formatDateTime(lastUpdate(selected))}>
+                  {formatTime(lastUpdate(selected))}
+                </span>
+              </div>
+            </div>
+          )}
 
-          {/* Recente activiteit */}
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h2 className="mb-3 text-sm font-semibold text-slate-900">Recente activiteit</h2>
-            {!data?.recentEvents?.length ? (
-              <p className="text-xs text-slate-400">Geen recente events.</p>
-            ) : (
-              <ul className="space-y-2.5">
-                {data.recentEvents.map((e) => (
-                  <li key={e.id} className="flex items-start gap-2.5">
-                    <span className="mt-0.5 text-sm">{sevIcon[e.severity] ?? "ℹ️"}</span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[13px] font-medium text-slate-800">
-                        {e.vehicleName}
-                      </p>
-                      <p className="truncate text-xs text-slate-500">{e.ruleName}</p>
-                      <p className="text-[10px] text-slate-400">
-                        {formatDateTime(e.startTime)}
-                      </p>
-                    </div>
-                  </li>
+          <div className="min-h-0 flex-1 overflow-y-auto p-2" aria-busy={loading}>
+            {loading ? (
+              <div className="flex flex-col gap-1.5" aria-hidden="true">
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <div key={i} className="h-[62px] animate-pulse rounded-lg bg-slate-100" />
                 ))}
+              </div>
+            ) : rows.length === 0 ? (
+              <p className="p-6 text-center text-sm text-slate-400">Geen voertuigen.</p>
+            ) : (
+              <ul className="flex flex-col gap-1.5">
+                {rows.map((v) => {
+                  const status = toSignalStatus(v.status);
+                  const label = v.statusLabel ?? signalStatusLabel(status);
+                  const updated = lastUpdate(v);
+                  return (
+                    <li key={v.id}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedId(v.id)}
+                        className={`w-full rounded-lg border p-2.5 text-left transition-colors ${
+                          selectedId === v.id
+                            ? "border-blue-400 bg-blue-50/60 ring-2 ring-blue-100"
+                            : "border-slate-200 bg-white hover:border-blue-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="truncate text-[13px] font-medium text-slate-800">
+                              {v.displayName || v.name}
+                            </p>
+                            {v.licensePlate && (
+                              <p className="truncate font-mono text-[10px] text-slate-500">
+                                {v.licensePlate}
+                              </p>
+                            )}
+                          </div>
+                          <StatusPill status={status} label={label} />
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                          <span className={v.moving ? "font-medium text-slate-700" : ""}>
+                            {speedText(v)}
+                          </span>
+                          <span title={formatDateTime(updated)}>{formatTime(updated)}</span>
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
-
-          {/* Open taken */}
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h2 className="mb-2 text-sm font-semibold text-slate-900">Open taken</h2>
-            <p className="text-2xl font-bold text-slate-900">{data?.openTasks ?? "—"}</p>
-          </div>
-        </div>
+        </aside>
       </div>
     </div>
   );
