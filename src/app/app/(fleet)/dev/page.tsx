@@ -86,6 +86,7 @@ export default function DevPage() {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
+  const [showApiErrors, setShowApiErrors] = useState(true);
 
   const loadMetrics = useCallback(async () => {
     try {
@@ -156,6 +157,7 @@ export default function DevPage() {
           <p className="text-xs text-slate-500">
             Servermetrics, API-fouten en terminal-logs — alleen-lezen.
           </p>
+          
         </div>
         <div className="flex items-center gap-2">
           <label className="flex items-center gap-1.5 text-xs text-slate-500">
@@ -247,7 +249,19 @@ export default function DevPage() {
 
       {/* ── API-fouten ── */}
       <section aria-label="API-fouten" className="space-y-2">
-        <h2 className="text-sm font-semibold text-slate-700">API-fouten (status ≥ 400)</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-700">API-fouten (status ≥ 400)</h2>
+          <button className="text-sm border border-slate-300 bg-white hover:bg-slate-100 px-2.5 py-1 text-slate-600" onClick={() => {
+            showApiErrors ? setShowApiErrors(false) : setShowApiErrors(true);
+            if (!showApiErrors) {
+              void loadErrors();
+            } else {
+              setErrors(null);
+            }
+          }}>
+            Toggel {">"} 
+          </button>
+        </div>
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
           <table className="w-full text-left text-xs">
             <thead>
