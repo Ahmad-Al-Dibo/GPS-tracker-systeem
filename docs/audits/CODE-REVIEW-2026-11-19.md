@@ -5,8 +5,6 @@ Twee sporen: (A) security/robustness van de Next.js API-laag, (B) GPS-pipeline e
 frontend data-flow. Uitgevoerd naast `npm run typecheck` ✅ en `npm run lint` ✅
 (beide schoon); alle bevindingen hieronder zijn met de code geverifieerd.
 
-> **Status:** rapportage alleen — er is nog niets aangepast.
-
 > **STATUS 2026-11-20 (bijgewerkt):** fixes #1 (deels — parser-clamp + skip-and-count
 > in `teltonika/server.mjs`, zod-clamp in `ingest/teltonika`), #2 (XFF-rate-limit
 > bypass via `src/lib/client-ip.ts`), #3 (IDOR `vehicleId` via `findOwnedVehicle`
@@ -15,6 +13,15 @@ frontend data-flow. Uitgevoerd naast `npm run typecheck` ✅ en `npm run lint` �
 > regressiegevallen; e2e/trash/locations/dedupe/ingest-edge groen). Open:
 > #4 (rate-limit-dekking), #6 (event_id-DoS), #7 (source-squatting), #8 (posities-race),
 > #10–#18 (P2/P3) en de P1-onderdelen van #1 (rules-engine, event-spam).
+
+> **STATUS 2026-11-20 — Phase 5:** daarnaast gefixt: #4 (limiters op ingest +
+> geocode + nginx limit_req), #8 (atomische km-accumulatie + conditional
+> position-update), #11 (/api/gps auth + cap), #12 (gps-server-config admin-only),
+> #13 (zod-limieten, NaN-grens, env-guard), #14 (timing-safe login), #15
+> (bucket-cap), #16 (P2002-herkansing sessies), #17 (metadata admin-only,
+> displayName-fix, deletedAt-filter), #18 (correlation-id-cap). Nog open:
+> #6 (event_id-DoS), #7 (source-squatting), #10 (manual-tracker default
+> verified), #9-deels (P1: rules-engine, event-spam).
 
 ---
 
