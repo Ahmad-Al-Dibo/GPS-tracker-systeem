@@ -111,7 +111,9 @@ export async function GET(req: NextRequest) {
   if (res) return res;
 
   const url = new URL(req.url);
-  const q = url.searchParams.get("q")?.trim() ?? "";
+  // Zoekterm begrenzen: de 11-clause contains/JSON-zoekopdracht wordt anders
+  // misbruikbaar met megabytes aan invoer.
+  const q = (url.searchParams.get("q") ?? "").trim().slice(0, 100);
   const sourceType = url.searchParams.get("sourceType") ?? "";
   const verification = url.searchParams.get("verificationStatus") ?? "";
   const connection = url.searchParams.get("connection") ?? "";

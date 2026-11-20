@@ -39,6 +39,7 @@ const avlRecordSchema = z.object({
   priority: z.number().int().min(0).max(255).nullable().optional(),
   io: z
     .array(z.object({ id: z.number().int(), value: z.unknown() }))
+    .max(256)
     .nullable()
     .optional(),
 });
@@ -248,15 +249,23 @@ export async function POST(req: NextRequest) {
 
   // Device live-status updaten. lastRecordCount atomair incrementen:
   // een read-modify-write (device.lastRecordCount + accepted) racet bij
-  // gelijktijdige frames en telt records dubbel.
+  // gelijktijdige frames en telt records dubbel. De positievelden krijgen
+  // een conditional update: alleen bijwerken als dit record NIEUWER is dan
+  // wat er staat (anders kan een trager frame een oudere positie
+  // terugzetten — CODE-REVIEW #8).
+  if (lastFixAt) {
+    await prisma.gpsDevice.updateMany({
+      where: {
+        id: device.id,
+        OR: [{ lastFixAt: null }, { lastFixAt: { lt: lastFixAt } }],
+      },
+      data: { lastFixAt, lastLat, lastLon, lastSpeedMps: lastSpeed },
+    });
+  }
   await prisma.gpsDevice.update({
     where: { id: device.id },
     data: {
       lastSeenAt: receivedAt,
-      lastFixAt,
-      lastLat,
-      lastLon,
-      lastSpeedMps: lastSpeed,
       ...(lastRecord ? { lastRecord: lastRecord as never } : {}),
       ...(accepted > 0 ? { lastRecordCount: { increment: accepted } } : {}),
     },
@@ -295,9 +304,6 @@ export async function POST(req: NextRequest) {
         newest.longitude,
         sampledAt
       );
-      const newTotal = (vehicle.totalDistanceKm ?? 0) + delta.distanceM / 1000;
-      const newCurrent = (vehicle.currentKm ?? vehicle.startingKm ?? 0) + delta.distanceM / 1000;
-
       await prisma.ingestSource.update({
         where: { id: vehicle.id },
         data: {
@@ -309,8 +315,10 @@ export async function POST(req: NextRequest) {
           lastCalcLat: newest.latitude,
           lastCalcLon: newest.longitude,
           lastCalcAt: sampledAt,
-          totalDistanceKm: newTotal,
-          currentKm: newCurrent,
+          // Atomair: een read-modify-write van totalDistanceKm racet bij
+          // gelijktijdige frames en telt kilometers dubbel (CODE-REVIEW #8).
+          totalDistanceKm: { increment: delta.distanceM / 1000 },
+          currentKm: { increment: delta.distanceM / 1000 },
         },
       });
     } catch {

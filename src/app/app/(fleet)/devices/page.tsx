@@ -7,6 +7,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import TrackerDetailPanel from "@/components/trackers/tracker-detail";
 import { ErrorBanner, fieldClass, primaryButtonClass } from "@/components/ui";
+import {
+  CategoryBadges,
+  EntityCategoryControls,
+  type EntityCategory,
+} from "@/components/entity-category-controls";
 import { apiRequest, jsonRequest } from "@/lib/http";
 import { formatDateTime } from "@/lib/format";
 
@@ -41,6 +46,7 @@ type TrackerRow = {
     label?: string | null;
     lastRecordCount?: number;
   } | null;
+  categories: EntityCategory[];
 };
 
 /** Werkelijke GPS-serverconfiguratie (uit /api/gps-server-config). */
@@ -101,6 +107,8 @@ export default function TrackersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set());
+  const [categoryFilterId, setCategoryFilterId] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
 
   // Zoek/filter (server-side)
@@ -146,6 +154,7 @@ export default function TrackersPage() {
         if (sourceType !== "all") params.set("sourceType", sourceType);
         if (verification !== "all") params.set("verificationStatus", verification);
         if (connection !== "all") params.set("connection", connection);
+        if (categoryFilterId) params.set("categoryId", categoryFilterId);
         const r = await apiRequest<{
           trackers: TrackerRow[];
           total: number;
@@ -165,7 +174,7 @@ export default function TrackersPage() {
         setLoading(false);
       }
     },
-    [debouncedQuery, sourceType, verification, connection]
+    [debouncedQuery, sourceType, verification, connection, categoryFilterId]
   );
 
   useEffect(() => {
@@ -241,7 +250,22 @@ export default function TrackersPage() {
   }
 
   const filtersActive =
-    debouncedQuery !== "" || sourceType !== "all" || verification !== "all" || connection !== "all";
+    debouncedQuery !== "" || sourceType !== "all" || verification !== "all" ||
+    connection !== "all" || categoryFilterId !== "";
+
+  function trackerKey(tracker: TrackerRow) {
+    return `${tracker.recordType ?? "source"}:${tracker.id}`;
+  }
+
+  function toggleTracker(tracker: TrackerRow) {
+    const key = trackerKey(tracker);
+    setSelectedItems((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
 
   const unverifiedCount = useMemo(
     () => trackers.filter((t) => t.verificationStatus === "unverified").length,
@@ -625,6 +649,22 @@ export default function TrackersPage() {
       )}
 
       {/* ── Zoeken + filters ── */}
+      <EntityCategoryControls
+        scope="tracker"
+        selectedItems={[...selectedItems].map((key) => {
+          const [recordType, id] = key.split(":");
+          return { id, recordType: recordType as "source" | "device" };
+        })}
+        filterCategoryId={categoryFilterId}
+        onFilterChange={(id) => {
+          setCategoryFilterId(id);
+          setSelectedItems(new Set());
+        }}
+        onItemsChanged={() => void load(0)}
+        onSelectionClear={() => setSelectedItems(new Set())}
+        onError={setError}
+      />
+
       <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         <input
           value={query}
@@ -658,6 +698,8 @@ export default function TrackersPage() {
               setSourceType("all");
               setVerification("all");
               setConnection("all");
+              setCategoryFilterId("");
+              setSelectedItems(new Set());
             }}
             className="text-sm text-blue-600 hover:underline"
           >
@@ -711,10 +753,19 @@ export default function TrackersPage() {
         )}
 
         {trackers.map((t, i) => (
-          <button
-            key={t.id}
+          <div
+            key={trackerKey(t)}
             onClick={() => setSelectedId(t.id)}
-            className={`group rise rise-${(i % 6) + 1} block w-full overflow-hidden rounded-2xl border border-slate-200 bg-white text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-blue-200`}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return;
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                setSelectedId(t.id);
+              }
+            }}
+            role="button"
+            tabIndex={0}
+            className={`group rise rise-${(i % 6) + 1} block w-full cursor-pointer overflow-hidden rounded-2xl border border-slate-200 bg-white text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-blue-200`}
           >
             <div
               className="h-1"
@@ -728,6 +779,14 @@ export default function TrackersPage() {
               }}
             />
             <div className="flex flex-wrap items-start gap-3 p-4">
+              <input
+                type="checkbox"
+                checked={selectedItems.has(trackerKey(t))}
+                onChange={() => toggleTracker(t)}
+                onClick={(event) => event.stopPropagation()}
+                aria-label={`${t.displayName ?? t.name} selecteren`}
+                className="mt-3 h-4 w-4 flex-none accent-blue-600"
+              />
               <span className="flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-gradient-to-br from-blue-50 to-indigo-100 text-xl">
                 {t.sourceType === "hardware" ? "📡" : t.iconEmoji ?? "📱"}
               </span>
@@ -758,6 +817,7 @@ export default function TrackersPage() {
                   <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
                     {CONN_LABEL[t.connectionState] ?? t.connectionState}
                   </span>
+                  <CategoryBadges categories={t.categories} />
                 </div>
                 <div className="mt-1 space-y-0.5 text-sm text-slate-600">
                   <p className="truncate font-mono text-xs text-slate-400">
@@ -794,7 +854,7 @@ export default function TrackersPage() {
                 Details →
               </span>
             </div>
-          </button>
+          </div>
         ))}
 
         {hasMore && (

@@ -31,9 +31,11 @@ export const logger = {
   error: (msg: string, fields?: Fields) => emit("error", msg, fields),
 };
 
-/** Haal of genereer een correlation-id per request (X-Request-Id). */
+/** Haal of genereer een correlation-id per request (X-Request-Id).
+ *  Client-opgegeven waarden worden bekort zodat logstromen niet vervuilen. */
 export function correlationId(req: Request): string {
-  return req.headers.get("x-request-id") ?? randomUUID();
+  const incoming = req.headers.get("x-request-id");
+  return incoming ? incoming.slice(0, 64) : randomUUID();
 }
 
 /** Log een API-aanroep in één regel met correlation-id. */

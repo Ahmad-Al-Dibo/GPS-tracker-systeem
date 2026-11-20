@@ -23,9 +23,22 @@ export async function createSession(userId: string): Promise<void> {
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
 
   await prisma.session.deleteMany({ where: { userId } });
-  await prisma.session.create({
-    data: { id: sessionId, userId, expiresAt, lastHeartbeatAt: new Date() },
-  });
+  try {
+    await prisma.session.create({
+      data: { id: sessionId, userId, expiresAt, lastHeartbeatAt: new Date() },
+    });
+  } catch (err) {
+    // Race: een parallelle login van dezelfde gebruiker kan de unieke
+    // userId-constraint raken (P2002). Eén herkansing na opnieuw wissen.
+    if ((err as { code?: string })?.code === "P2002") {
+      await prisma.session.deleteMany({ where: { userId } });
+      await prisma.session.create({
+        data: { id: sessionId, userId, expiresAt, lastHeartbeatAt: new Date() },
+      });
+    } else {
+      throw err;
+    }
+  }
 
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE, sessionId, {

@@ -3,6 +3,7 @@
 // 15 min per IP+identifier, plus 20 per IP alleen) → 429. Zie lib/rate-limit.
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
+import { randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { loginSchema } from "@/lib/validation";
 import { createSession } from "@/lib/auth-session";
@@ -16,6 +17,10 @@ const MAX_PER_IDENTIFIER = 5;
 const MAX_PER_IP = 20;
 
 const limiter = createRateLimiter(WINDOW_MS);
+
+// Eén echte bcrypt-hash van een willekeurige waarde voor tijdsnormalisatie
+// bij onbekende gebruikers (enumeratie-fix).
+const DUMMY_HASH = bcrypt.hashSync(randomBytes(16).toString("hex"), 10);
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
@@ -40,7 +45,12 @@ export async function POST(req: NextRequest) {
   const user = await prisma.user.findFirst({
     where: { OR: [{ email: identifier }, { username: identifier }] },
   });
-  const valid = user ? await bcrypt.compare(password, user.passwordHash) : false;
+  // Altijd bcrypt vergelijken — ook bij een onbekende gebruiker (tegen een
+  // dummy-hash) zodat het tijdsverschil geen gebruikers-enumeratie mogelijk
+  // maakt (CODE-REVIEW #14). De dummy is één echte hash van een willekeurige
+  // waarde, berekend bij het laden van de module.
+  const valid =
+    (await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH)) && !!user;
 
   if (!user || !valid) {
     limiter.record(idKey);

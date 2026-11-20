@@ -84,7 +84,9 @@ export async function GET(req: NextRequest, { params }: Params) {
   }
 
   const url = new URL(req.url);
-  const limit = Math.min(2000, Math.max(10, Number(url.searchParams.get("limit") ?? 300)));
+  const rawLimit = Number(url.searchParams.get("limit") ?? 300);
+  // Niet-numerieke waarden (bv. ?limit=abc) gaven NaN → Prisma-fout (500).
+  const limit = Number.isFinite(rawLimit) ? Math.min(2000, Math.max(10, rawLimit)) : 300;
 
   const points = await prisma.ingestPoint.findMany({
     where: { sourceId: source.id },

@@ -220,7 +220,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   if (device) {
     const vehicle = device.vehicleId
-      ? await prisma.ingestSource.findFirst({ where: { id: device.vehicleId } })
+      ? await prisma.ingestSource.findFirst({ where: { id: device.vehicleId, deletedAt: null } })
       : null;
     return NextResponse.json(deviceDetail(device, vehicle));
   }
@@ -269,6 +269,14 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   // ── Apparaat-rij (ontdekte IMEI zonder voertuigkoppeling) ─────────────
   if (device) {
+    // displayName apart van vehicleId afhandelen: eerder werd displayName
+    // stilzwijgend genegeerd als vehicleId in dezelfde PATCH zat (CODE-REVIEW #17).
+    if (d.displayName !== undefined) {
+      await prisma.gpsDevice.update({
+        where: { id: device.id },
+        data: { label: d.displayName },
+      });
+    }
     if (d.vehicleId !== undefined) {
       const result = await assignDevice(device, d.vehicleId, auth!);
       if (!result.ok) return jsonError(result.error, result.status);
@@ -279,12 +287,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       return NextResponse.json({ ok: true, ...deviceDetail(result.device, vehicle) });
     }
 
-    const updated = await prisma.gpsDevice.update({
-      where: { id: device.id },
-      data: {
-        ...(d.displayName !== undefined ? { label: d.displayName } : {}),
-      },
-    });
+    const updated = await prisma.gpsDevice.findUniqueOrThrow({ where: { id: device.id } });
     await logAudit(userId, "tracker.updated", "gps_device", device.id, {
       fields: Object.keys(d),
     });
@@ -305,7 +308,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     data: {
       ...(d.displayName !== undefined ? { displayName: d.displayName } : {}),
       ...(d.description !== undefined ? { description: d.description } : {}),
-      ...(d.metadata !== undefined
+      // Beheerders-metadata: alleen admin mag dit veld wijzigen (CODE-REVIEW #17).
+      ...(d.metadata !== undefined && auth!.user.role === "admin"
         ? { metadata: d.metadata === null ? Prisma.DbNull : d.metadata }
         : {}),
     },

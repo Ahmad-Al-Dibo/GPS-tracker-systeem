@@ -1,6 +1,7 @@
 // Kleine in-memory rate-limiter (single-node deployment, geen dependency).
 // Bewust module-scope-per-instance: elke limiter houdt eigen buckets bij.
-// Reset bij herstart — nginx limit_req vormt de productie-laag eroverheen.
+// Reset bij herstart — nginx limit_req vormt de productie-laag eroverheen
+// (ingest/geocode hebben daarnaast eigen limiters; zie CODE-REVIEW #4/#15).
 
 type Bucket = { count: number; resetAt: number };
 
@@ -13,6 +14,10 @@ export type RateLimiter = {
   clear: (key: string) => void;
 };
 
+// Harde geheugengrens: zonder cap kan een aanvaller met gespoofde keys
+// onbeperkt live buckets laten aangroeien binnen één venster.
+const MAX_BUCKETS = 20_000;
+
 export function createRateLimiter(windowMs: number): RateLimiter {
   const buckets = new Map<string, Bucket>();
 
@@ -20,6 +25,15 @@ export function createRateLimiter(windowMs: number): RateLimiter {
     const bucket = buckets.get(key);
     if (!bucket || bucket.resetAt <= Date.now()) return undefined;
     return bucket;
+  }
+
+  function prune(now: number) {
+    for (const [k, b] of buckets) if (b.resetAt <= now) buckets.delete(k);
+    // Nog steeds te vol? Verwijder de buckets die het eerst verlopen.
+    if (buckets.size > MAX_BUCKETS) {
+      const sorted = [...buckets.entries()].sort((a, b) => a[1].resetAt - b[1].resetAt);
+      for (const [k] of sorted.slice(0, buckets.size - MAX_BUCKETS)) buckets.delete(k);
+    }
   }
 
   return {
@@ -32,10 +46,7 @@ export function createRateLimiter(windowMs: number): RateLimiter {
       const bucket = current(key);
       if (!bucket) {
         buckets.set(key, { count: 1, resetAt: now + windowMs });
-        // Geheugen begrenzen: verlopen buckets opruimen bij groei.
-        if (buckets.size > 10_000) {
-          for (const [k, b] of buckets) if (b.resetAt <= now) buckets.delete(k);
-        }
+        if (buckets.size > MAX_BUCKETS) prune(now);
         return;
       }
       bucket.count += 1;

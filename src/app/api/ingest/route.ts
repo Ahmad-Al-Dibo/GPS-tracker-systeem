@@ -5,15 +5,23 @@
 //     voor backward compatibility).
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { ingestLocationSchema } from "@/lib/validation";
 import { validateApiKey } from "@/lib/api-keys";
 import { processIngest } from "@/lib/rules/events";
+import { createRateLimiter } from "@/lib/rate-limit";
 import {
   hashTrackerKey,
   trackerMetadataSchema,
   deviceMetadataUpdate,
 } from "@/lib/tracker-identity";
+
+// Rate-limit per credentieel (trackerKey of API-key): max zendingen per uur.
+// Ruim bemeten voor echte apparaten (zelfs 1 record/10 s = 360/uur), maar
+// niet onbeperkt (CODE-REVIEW #4).
+const ingestLimiter = createRateLimiter(60 * 60_000);
+const MAX_INGEST_PER_HOUR = 1200;
 
 /** Payload van de mobiele app (X-Tracker-Key-pad). */
 const trackerIngestSchema = z.object({
@@ -131,9 +139,9 @@ async function trackerIngest(req: NextRequest, trackerKey: string) {
         lastCalcLat: d.latitude,
         lastCalcLon: d.longitude,
         lastCalcAt: sampledAt,
-        totalDistanceKm: (source.totalDistanceKm ?? 0) + delta.distanceM / 1000,
-        currentKm:
-          (source.currentKm ?? source.startingKm ?? 0) + delta.distanceM / 1000,
+        // Atomair increment (race-fix, CODE-REVIEW #8).
+        totalDistanceKm: { increment: delta.distanceM / 1000 },
+        currentKm: { increment: delta.distanceM / 1000 },
       },
     });
 
@@ -180,6 +188,23 @@ async function trackerIngest(req: NextRequest, trackerKey: string) {
 export async function POST(req: NextRequest) {
   // ── Pad 1: mobiele app met eigen trackerKey (Phase 2) ──
   const trackerKey = req.headers.get("x-tracker-key");
+
+  // Uniforme rate-limit per credentieel (beide paden): een geldige key kon
+  // eerder onbeperkt records produceren (CODE-REVIEW #4).
+  const rawCredential = trackerKey ?? req.headers.get("x-api-key") ??
+    req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+  if (rawCredential) {
+    const credHash = createHash("sha256").update(rawCredential).digest("hex").slice(0, 16);
+    const limiterKey = `ingest:${credHash}`;
+    if (ingestLimiter.isLimited(limiterKey, MAX_INGEST_PER_HOUR)) {
+      return NextResponse.json(
+        { accepted: false, error: "Te veel zendingen; probeer later opnieuw" },
+        { status: 429 }
+      );
+    }
+    ingestLimiter.record(limiterKey);
+  }
+
   if (trackerKey) {
     return trackerIngest(req, trackerKey);
   }
@@ -321,17 +346,15 @@ export async function POST(req: NextRequest) {
         sampledAt
       );
 
-      const newTotal = (source.totalDistanceKm ?? 0) + delta.distanceM / 1000;
-      const newCurrent = (source.currentKm ?? source.startingKm ?? 0) + delta.distanceM / 1000;
-
       await prisma.ingestSource.update({
         where: { id: source.id },
         data: {
           lastCalcLat: d.latitude,
           lastCalcLon: d.longitude,
           lastCalcAt: sampledAt,
-          totalDistanceKm: newTotal,
-          currentKm: newCurrent,
+          // Atomair increment (race-fix, CODE-REVIEW #8).
+          totalDistanceKm: { increment: delta.distanceM / 1000 },
+          currentKm: { increment: delta.distanceM / 1000 },
         },
       });
     } catch {

@@ -164,7 +164,8 @@ export default function PersonsPage() {
 
       {/* Formulier */}
       {editing && (
-        <div className="mb-6 rounded-xl border border-slate-300 bg-white p-4 sm:p-5">
+        // show as popup or modal
+        <div className="mb-6 rounded-xl border border-slate-300 bg-white p-4 sm:p-5 shadow-lg position: fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 z-50 w-full max-w-lg">
           <h2 className="mb-4 font-semibold">
             {editing === "new" ? "Nieuwe persoon" : "Persoon bewerken"}
           </h2>

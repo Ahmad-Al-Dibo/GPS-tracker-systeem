@@ -1,16 +1,16 @@
 // GET /api/gps-server-config — de WERKELIJKE waarden die de beheerder in de
 // Teltonika Configurator moet invullen (domein, publieke poort, protocol).
 // Geen geheimen: alleen publieke server-configuratie, dus geen API-keys.
-// Auth: sessie via de route-guard + requireAuth (beheerdersinformatie).
+// Auth: admin-only (serverdetails; eerder requireAuth, verscherpt in Phase 5).
 import { NextResponse } from "next/server";
-import { requireAuth } from "@/lib/api-helpers";
+import { requireAdmin } from "@/lib/api-helpers";
 
 // Standaardpublieke poort = `listen` in deploy/nginx/gps-tcp-stream.conf.
 // GPS_PUBLIC_PORT heeft voorrang zodat een afwijkende poort ook in de UI klopt.
 const DEFAULT_PUBLIC_PORT = 5556;
 
 export async function GET() {
-  const { res } = await requireAuth();
+  const { res } = await requireAdmin();
   if (res) return res;
 
   const domain = (process.env.GPS_PUBLIC_HOST ?? "").trim();
