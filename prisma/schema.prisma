@@ -115,6 +115,7 @@ model User {
   auditLogs     AuditLog[]
   notifications Notification[]
   personsDeleted Person[]    @relation("PersonDeletedBy")
+  uploadedDocuments Document[] @relation("DocumentUploadedBy")
   vehiclesDeleted IngestSource[] @relation("VehicleDeletedBy")
   locationsCreated ManagedLocation[] @relation("LocationCreatedBy")
   routesCreated   Route[]       @relation("RouteCreatedBy")
@@ -269,6 +270,29 @@ model Person {
 
   @@index([deletedAt])
   @@map("persons")
+}
+
+/// Bijlagen (foto's + documenten) bij voertuigen/personen (Phase 3).
+/// Bestandsbytes staan op schijf (UPLOAD_DIR), dit is alleen metadata.
+model Document {
+  id           String   @id @default(uuid()) @db.Uuid
+  /// "vehicle" (IngestSource) | "person" (Person)
+  entityType   String   @map("entity_type")
+  entityId     String   @map("entity_id") @db.Uuid
+  /// "photo" (avatar/weergave) | "document" (download)
+  kind         String   @default("document")
+  originalName String   @map("original_name")
+  /// Unieke bestandsnaam onder UPLOAD_DIR/<entityType>/<entityId>/
+  storedName   String   @map("stored_name")
+  mimeType     String   @map("mime_type")
+  sizeBytes    Int      @map("size_bytes")
+  uploadedBy   String?  @map("uploaded_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  uploadedByUser User? @relation("DocumentUploadedBy", fields: [uploadedBy], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@map("documents")
 }
 
 /// Many-to-many: personen ↔ voertuigen (US-07)

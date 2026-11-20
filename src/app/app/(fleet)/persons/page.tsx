@@ -3,6 +3,7 @@
 // Personen-pagina: lijst, toevoegen, bewerken, verwijderen
 import { useCallback, useEffect, useState } from "react";
 import { ErrorBanner } from "@/components/ui";
+import { DocumentList, FileUploader, useDocuments, usePhotoMap } from "@/components/upload";
 import { apiRequest, jsonRequest } from "@/lib/http";
 
 type Person = {
@@ -87,6 +88,9 @@ export default function PersonsPage() {
       (p.city ?? "").toLowerCase().includes(search.toLowerCase())
   );
 
+  // Eén batch-query voor de avatar-foto's in de tabel.
+  const photoMap = usePhotoMap("person", filtered.map((p) => p.id).join(","));
+
   return (
     <div className="p-4 sm:p-6">
       <div className="mb-4 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-center sm:justify-between">
@@ -147,6 +151,12 @@ export default function PersonsPage() {
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
               />
             </label>
+            {editing !== "new" && (
+              <div className="sm:col-span-2">
+                <div className="mb-1 text-sm">Pasfoto</div>
+                <PersonPhotoSection personId={(editing as Person).id} />
+              </div>
+            )}
           </div>
           <div className="mt-4 flex gap-2">
             <button
@@ -183,7 +193,23 @@ export default function PersonsPage() {
             <tbody>
               {filtered.map((p) => (
                 <tr key={p.id} className="border-t border-slate-200 hover:bg-white/40">
-                  <td className="px-4 py-3 font-medium">{p.name}</td>
+                  <td className="px-4 py-3 font-medium">
+                    <span className="flex items-center gap-2">
+                      {photoMap[p.id] ? (
+                        // eslint-disable-next-line @next/next/no-img-element -- auth-gated API-route
+                        <img
+                          src={photoMap[p.id].url}
+                          alt={p.name}
+                          className="h-8 w-8 rounded-full object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-xs text-slate-500">
+                          {p.name.slice(0, 1).toUpperCase()}
+                        </span>
+                      )}
+                      {p.name}
+                    </span>
+                  </td>
                   <td className="hidden px-4 py-3 text-slate-400 sm:table-cell">
                     {p.email ?? "—"}
                   </td>
@@ -238,6 +264,24 @@ export default function PersonsPage() {
           </p>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Pasfoto-upload + weergave in het bewerkformulier (Phase 3). */
+function PersonPhotoSection({ personId }: { personId: string }) {
+  const { documents, refresh } = useDocuments("person", personId, "photo");
+  return (
+    <div className="space-y-2">
+      <FileUploader
+        entityType="person"
+        entityId={personId}
+        label="📷 Pasfoto uploaden (JPEG, PNG of WebP)"
+        accept="image/jpeg,image/png,image/webp"
+        compact
+        onUploaded={() => refresh()}
+      />
+      {documents.length > 0 && <DocumentList documents={documents} onChanged={refresh} />}
     </div>
   );
 }

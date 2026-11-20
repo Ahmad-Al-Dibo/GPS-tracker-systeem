@@ -3,6 +3,7 @@
 // Voertuig-detailpagina — light theme, mockup-stijl
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { DocumentList, FileUploader, useDocuments } from "@/components/upload";
 import { ErrorBanner } from "@/components/ui";
 import { formatDateTime } from "@/lib/format";
 
@@ -57,6 +58,10 @@ export default function VehicleDetailPage() {
   const params = useParams();
   const router = useRouter();
   const id = params.id as string;
+
+  // Foto's + documenten (Phase 3): eerste foto = weergavefoto in de header.
+  const { documents: photos, refresh: refreshPhotos } = useDocuments("vehicle", id, "photo");
+  const { documents: attachments, refresh: refreshAttachments } = useDocuments("vehicle", id, "document");
 
   const [vehicle, setVehicle] = useState<VehicleDetail | null>(null);
   const [persons, setPersons] = useState<PersonOption[]>([]);
@@ -201,9 +206,18 @@ export default function VehicleDetailPage() {
       {/* Header */}
       <div className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex items-center gap-4">
-          <span className="flex h-16 w-16 items-center justify-center rounded-xl bg-slate-100 text-3xl">
-            {vehicle.iconEmoji}
-          </span>
+          {photos[0] ? (
+            // eslint-disable-next-line @next/next/no-img-element -- auth-gated API-route
+            <img
+              src={photos[0].url}
+              alt={vehicle.displayName}
+              className="h-16 w-16 rounded-xl object-cover"
+            />
+          ) : (
+            <span className="flex h-16 w-16 items-center justify-center rounded-xl bg-slate-100 text-3xl">
+              {vehicle.iconEmoji}
+            </span>
+          )}
           <div>
             <h1 className="text-2xl font-bold text-slate-900">{vehicle.displayName}</h1>
             <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -341,6 +355,33 @@ export default function VehicleDetailPage() {
               </dd>
             </div>
           </dl>
+        </div>
+
+        {/* Foto's & documenten (Phase 3) */}
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="mb-3 font-semibold text-slate-900">Foto&apos;s &amp; documenten</h2>
+          <div className="space-y-3">
+            <FileUploader
+              entityType="vehicle"
+              entityId={id}
+              label="📷 Voertuigfoto uploaden (JPEG, PNG of WebP)"
+              accept="image/jpeg,image/png,image/webp"
+              onUploaded={() => refreshPhotos()}
+            />
+            {photos.length > 0 && (
+              <DocumentList documents={photos} onChanged={refreshPhotos} />
+            )}
+            <FileUploader
+              entityType="vehicle"
+              entityId={id}
+              label="📄 Document uploaden (PDF)"
+              accept="application/pdf"
+              onUploaded={() => refreshAttachments()}
+            />
+            {attachments.length > 0 && (
+              <DocumentList documents={attachments} onChanged={refreshAttachments} />
+            )}
+          </div>
         </div>
 
         {/* Gekoppelde hardware-apparaten (US-12) */}

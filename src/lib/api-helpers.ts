@@ -88,6 +88,31 @@ export async function findOwnedVehicle(
   });
 }
 
+/**
+ * Toegangscontrole voor bijlage-entiteiten (foto's/documenten):
+ *   - "vehicle": tenancy via findOwnedVehicle;
+ *   - "person": elke ingelogde gebruiker (consistent met /api/persons).
+ * Retourneert null bij ongeldige/ontoegankelijke entiteit.
+ */
+export async function resolveDocumentEntityAccess(
+  entityType: string,
+  entityId: string,
+  auth: AuthContext
+): Promise<{ entityType: string; entityId: string } | null> {
+  if (entityType === "vehicle") {
+    const vehicle = await findOwnedVehicle(entityId, auth);
+    return vehicle ? { entityType, entityId } : null;
+  }
+  if (entityType === "person") {
+    const person = await prisma.person.findFirst({
+      where: { id: entityId, deletedAt: null },
+      select: { id: true },
+    });
+    return person ? { entityType, entityId } : null;
+  }
+  return null;
+}
+
 /** Afgeleide verificatiestatus voor apparaat-rijen (zonder IngestSource):
  *  - `revoked`    : ingetrokken door de beheerder;
  *  - `verified`   : gekoppeld aan een voertuig (admin-pairing);
