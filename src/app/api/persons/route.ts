@@ -16,7 +16,7 @@ const personSchema = z.object({
 });
 
 export async function GET() {
-  const { res } = await requireAuth();
+  const { auth, res } = await requireAuth();
   if (res) return res;
 
   // Soft delete: verwijderde personen en gekoppelde verwijderde voertuigen tonen
