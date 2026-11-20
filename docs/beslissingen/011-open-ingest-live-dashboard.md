@@ -1,5 +1,8 @@
 # Beslissing 011 — Open ingest + publiek live-dashboard (simulatie)
 
+> **SUPERSEDED** — de statusserver (:8787) is bewust loopback-only
+> (beveiligingsbesluit); ingest vereist authenticatie. Zie `docs/STATUS.md`.
+
 **Datum:** 2026-10-12  
 **Status:** vastgelegd  
 

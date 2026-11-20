@@ -1,5 +1,10 @@
 # FMC920 Compatibility Audit
 
+> **STATUS: HISTORISCH (2026-10-19)** — beschrijft het tijdperk vóór TLS,
+> record-dedupe en auto-registration. De gaps 2 (TLS) en 3 (duplicates) zijn inmiddels
+> gefixt; live open: gap 1 (uitgaande commando's/DOUT1) en gap 5 (live
+> verbindingsstatus). Zie `docs/STATUS.md`.
+
 **Datum:** 2026-10-19
 **Scope:** Bestaand GPS-platform ↔ Teltonika FMC920
 **Methode:** Read-only inspectie van broncode, schema, scripts en protocol-implementatie

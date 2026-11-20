@@ -1,7 +1,7 @@
 # CODEBASE_GUIDE — Routing- en architectuurgids
 
 Praktische navigatiegids voor developers en AI-agents. Alle paden, symbolen en
-relaties zijn geverifieerd tegen de broncode (laatste controle: 2026-10-18).
+relaties zijn geverifieerd tegen de broncode (laatste controle: 2026-11-20).
 
 ## Inhoudsopgave
 
@@ -188,6 +188,10 @@ GPS-tracking-system/
 
 ### API-routes (volledig)
 
+> **Hardware-laag:** de GPS-keten bestaat uit `teltonika/server.mjs` (AVL
+> TCP-listener, draait als `gps-tcp`), `nginx` stream (TLS :5556) en
+> `/api/ingest/teltonika`. Zie `docs/hardware/` voor device-configuratie.
+
 | Route | Methoden | Auth | Opmerking |
 |---|---|---|---|
 | `/api/auth/login` | POST | publiek | identifier = email óf username; bcrypt; `createSession`; rate-limit 5/15 min + audit |
@@ -231,6 +235,22 @@ GPS-tracking-system/
 | `/api/routes/[id]` | GET/PATCH/DELETE | sessie | PATCH vervangt puntenlijst volledig; DELETE soft |
 | `/api/routes/[id]/duplicate` | POST | sessie | kopie |
 | `/api/routes/road` | POST | sessie | OSRM-straatroute; 503 → client-fallback rechte lijn |
+| `/api/ingest/teltonika` | POST | **X-Ingest-Key** (TELTONIKA_INGEST_KEY) | hardware-ingest van gps-tcp; auto-registratie onbekende IMEI's; dedupe via `recordHash`; publiceert SSE-positie-events |
+| `/api/trackers/enroll` | POST | **X-API-Key** | mobiele app-provisioning; trackerKey (`gptt_…`) 1× getoond; rate-limit |
+| `/api/trackers/[id]` | GET/PATCH | sessie + eigenaar/admin | unified tracker (source of device-rij); vehicleId-koppeling via `assignDevice` |
+| `/api/trackers/[id]/verify` | POST | **admin** | admin-pairing; heractiveert ook ingetrokken apparaten |
+| `/api/trackers/[id]/revoke` | POST | **admin** | intrekken; data geweigerd |
+| `/api/devices` | GET/POST | sessie | hardware-apparaatregister (IMEI) |
+| `/api/devices/[id]` | GET/PATCH | sessie + eigenaar/admin | acties: `connect`/`disconnect`/`assign` |
+| `/api/stream` | GET (SSE) | sessie | live voertuigposities; tenancy-filter; heartbeat 25 s; coalescing 1/s |
+| `/api/uploads` | GET/POST | sessie + entiteitstoegang | foto's/documenten (JPEG/PNG/WebP/PDF, max 10 MB); batch via `entityIds` |
+| `/api/uploads/[id]` | GET/DELETE | sessie + entiteitstoegang | serveert bestand (inline foto / attachment pdf, Range); delete wist bestand |
+| `/api/health`, `/health/live`, `/health/ready` | GET | publiek | statuspagina's |
+| `/api/gps` | GET/POST | sessie | debug-endpoint (experimenteel); payload max 64 KB |
+| `/api/gps-server-config` | GET | **admin** | serverdetails voor devices-pagina |
+| `/api/dev/overview` | GET | **admin** | servermetrics (CPU/RAM/schijf/services) |
+| `/api/dev/logs` | GET | **admin** | `?source=journal\|errors`; journalctl + nginx-fouten + in-app ring |
+| `/api/categories*`, `/api/entities/bulk-delete` | GET/POST/PATCH/DELETE | sessie | categorieën per entiteit (fase: in ontwikkeling) |
 
 ### UI-pagina's
 
@@ -589,6 +609,14 @@ Commands (geverifieerd in `package.json`):
 | `npm run test:jobs` | 28 checks deadline-job (gecontroleerde `now`) | nee |
 | `npm run test:locations` | 59 checks locaties/routes/import/geocode (parser lokaal, API: server) | deels |
 | `npm run test:map` | Playwright-smoke kaartpagina's (render, knop-layout, zoeken, polygon) | ja |
+| `npm run test:trackers` | tracker-scenario's A–F (hardware + mobiel, auto-registration) | ja |
+| `npm run test:trackers-ui` | Playwright-smoke trackers-pagina | ja |
+| `node scripts/test-tcp-protocol.mjs` | 29 AVL-protocolgevallen (eigen server + stub-ingest) | nee |
+| `node scripts/test-stream.mjs` | 7 SSE-checks (live posities) | ja |
+| `node scripts/test-uploads.mjs` | 13 upload-checks (upload/serveer/Range/415/413/delete) | ja |
+| `node scripts/test-dev.mjs` | 6 checks developer-API | ja |
+| `node scripts/test-dedupe.mjs` / `test-ingest-edge.mjs` | dedupe + edge-cases hardware-ingest | ja |
+| `node teltonika/selftest.mjs` | echte FMC920-chunks tegen de listener (ACK 14) | listener |
 | `npm run jobs:once` | Eén jobslag | nee (DB wel) |
 | `npm run db:seed` | Admin seeden | DB |
 | `npm run admin:reset-password -- <pw>` | Wachtwoord resetten | DB |

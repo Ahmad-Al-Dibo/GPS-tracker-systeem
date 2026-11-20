@@ -1,5 +1,11 @@
 # MVP Plan v3 — Officieel technisch ontwerp
 
+> **STATUS: GEANNULEERD (superseded)** — dit ontwerp (organizations,
+> owner/dispatcher/worker-rollen, 5-dimensie-status, tracking_sessions) is
+> **nooit gebouwd**; het schema kent `Role = user|admin` en de huidige
+> architectuur komt uit Plan 03/09. Oorspronkelijk onterecht als "afgerond"
+> gemarkeerd. Zie `docs/STATUS.md`.
+
 **Status:** afgerond (2026-11-05) — ontwerp geimplementeerd  
 **Datum:** 2026-10-11  
 **Leidend document:** `docs/GPS_Tracking_Platform_Technisch_Ontwerp_Testplan.docx` (v1.0)  

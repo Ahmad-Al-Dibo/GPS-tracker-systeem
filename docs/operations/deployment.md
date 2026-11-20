@@ -200,12 +200,16 @@ GPS_TLS_KEY=/etc/gps/tls/server.key
 ```
 Het certificaat moet de DNS-naam van `GPS_PUBLIC_HOST` dekken (SAN).
 
-**Status / open verificatiepunt:** de TLS-implementatie is in code gezet en
-geschermd (TLS 1.2+), maar het is **nog niet geverifieerd tegen een fysieke
-FMC920**. Cipher-compatibiliteit, SNI en certificaatdatumvalidatie (device-RTC)
-blijven een open verificatiepunt — voer vóór productie één fysieke
-apparaattest uit (zie ook `deploy/VPS-PROVISIONING-CHECKLIST.md` §5). Tot die
-test is afgerond mag nergens worden beweerd dat FMC920-TLS getest is.
+### Optie D — TLS-terminatie bij nginx stream (✅ DE PRODUCTIE-KEUZE)
+Op de VPS wordt TLS afgehandeld door **nginx stream op poort 5556** (Let's
+Encrypt-certificaten, RSA + ECDSA) en krijgt `teltonika/server.mjs` plain TCP op
+127.0.0.1:5027. Voordelen: automatische cert-vernieuwing (certbot reloadt
+nginx), geen dubbele TLS, node-processen blijven loopback-only. Zie
+`deploy/nginx/gps-tcp-stream.conf`. **Geverifieerd met echte FMC920 op
+2026-11-20** (TLS-handshake + AVL-data live).
+
+> Historische statusnoot: de TLS-keten was tot 2026-11-20 "niet geverifieerd op
+> fysiek materiaal" — dat verificatiepunt is nu gesloten.
 
 FMC920-configuratie (Teltonika Configurator → Server):
 - **TLS**: `TLS with domain` (of `TLS with domain and CA cert`)
@@ -263,8 +267,11 @@ Dezelfde waarden, uitgedrukt als SMS-/Configurator-parameters (of via SMS
 | Data Protocol | Codec 8 Extended |
 | ACK Type | AVL |
 
-Na koppeling: registreer de IMEI op `/app/devices`, klik **Connect**, koppel
-aan het voertuig. Controleer via `journalctl -u gps-tcp` of records binnenkomen
+Na de eerste verbinding: de IMEI **registreert zichzelf automatisch** (status
+`pending` op `/app/devices`); de beheerder verifieert/activeert via het
+verify/revoke-model en **koppelt het apparaat aan een voertuig** — zonder
+voertuigkoppeling worden posities niet opgeslagen. Controleer via
+`journalctl -u gps-tcp` of records binnenkomen
 (zie §7, "Controleer of records binnenkomen").
 
 ## 13. Bekende beperkingen

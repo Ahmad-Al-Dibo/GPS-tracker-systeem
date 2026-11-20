@@ -1,5 +1,10 @@
 # RP001 — FMC920 lokaal verbinden en testen
 
+> **STATUS: HISTORISCH** — beschrijft het Pinggy/Python-luisteraar-tijdperk.
+> Opgevolgd door de productieketen: nginx-stream (TLS :5556) →
+> `teltonika/server.mjs` → `/api/ingest/teltonika`, live sinds 2026-11-20.
+> Zie `docs/STATUS.md`.
+
 **Status:** Grotendeels gelukt — circa 80%  
 **Prioriteit:** Hoog  
 **Datum:** 2026-11-11 10:00 AM

@@ -1,5 +1,9 @@
 # FMC920 verbinden via Pinggy TCP
 
+> **STATUS: GEANNULEERD** — Pinggy + Python-luisteraar is geen productiepad.
+> Productie: `teltonika/server.mjs` achter nginx-stream op de VPS. Bewaard als
+> historisch document. Zie `docs/STATUS.md`.
+
 ## Kort antwoord
 
 De FMC920 verstuurt Teltonika AVL-data via ruwe TCP. Gebruik daarom een Pinggy

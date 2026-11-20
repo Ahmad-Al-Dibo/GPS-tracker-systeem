@@ -1,5 +1,9 @@
 # VPS PROVISIONING CHECKLIST — GPS Tracking Platform (Phase 3A)
 
+> **STATUS: GEANNULEERD als procedure** — het Hetzner/Ubuntu-pad is vervangen
+> door Netcup/Debian; zie `deploy/RUNBOOK-NETCUP.md` (uitgevoerd). De
+> capaciteits-, load-test- en opslagberekeningen blijven geldig als referentie.
+
 Status: infrastructure validation afgerond 2026-11-05. Nog NIET geprovisiond.
 Elk item hieronder is een handmatige stap bij de daadwerkelijke inrichting.
 

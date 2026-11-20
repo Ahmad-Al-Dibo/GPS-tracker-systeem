@@ -1,5 +1,9 @@
 # Beslissing 008 — Datamodel: sessions + points + latest + settings + audit
 
+> **SUPERSEDED** — het huidige datamodel (Prisma: IngestSource/IngestPoint/
+> GpsDevice e.a.) is leidend; dit v3-datamodel is nooit gebouwd. Zie
+> `prisma/schema.prisma` en `docs/STATUS.md`.
+
 **Datum:** 2026-10-11  
 **Status:** vastgelegd  
 **Bron:** ontwerp §4.1

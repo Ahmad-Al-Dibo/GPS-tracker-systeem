@@ -1,0 +1,79 @@
+# Projectstatus — taken & roadmap
+
+**Laatst bijgewerkt:** 2026-11-20 (Phase 6-documentatiecontrole)
+**Dit bestand is de enige bron van waarheid** voor wat gedaan/lopend/gepland/
+geannuleerd is. Individuele documenten kunnen verouderde claims bevatten; bij
+tegenstrijdigheid wint dit bestand.
+
+Statussen: **DONE** (geverifieerd in code/productie) · **ACTIVE** (lopend) ·
+**PLANNED** (relevant, niet gestart) · **CANCELED** (verouderd/vervangen) ·
+**BLOCKED** (wacht op afhankelijkheid).
+
+---
+
+## LIVE — de productie draait
+
+| Component | Status | Bewijs |
+|---|---|---|
+| GPS-keten FMC920 → TLS:5556 → nginx → server.mjs → DB → dashboard | **DONE** | live sinds 2026-11-20; echte records in `ingest_points` |
+| Real-time posities (SSE, `/api/stream`) + polling-fallback | **DONE** | `test-stream.mjs` 7/7 |
+| Unified tracker-model (hardware IMEI's + mobiele app, auto-registration, verify/revoke) | **DONE** | `test:trackers` (bijgewerkt model), `test-dedupe`, `test-ingest-edge` |
+| Developer-pagina (`/app/dev`: metrics, API-fouten, serverlogs) | **DONE** | `test-dev.mjs` 6/6 |
+| Uploads (voertuigfoto's, documenten, pasfoto's) | **DONE** | `test-uploads.mjs` 13/13; productie-uploadcyclus geverifieerd |
+| Dashboard-KPI's + notificatie-bel + alerts-paginering | **DONE** | `test:map` 18/18 |
+| Security-hardening (rate-limits, IDOR, timing-safe login, races, validatie) | **DONE** | nginx 429 geverifieerd; zie `audits/CODE-REVIEW-2026-11-19.md` |
+| Backups (dagelijks, incl. uploads) + restore-drill | **DONE** | drill 2026-11-20: productie == hersteld |
+| Deploy-pipeline (build → swap → verify op Netcup VPS) | **DONE** | 6 succesvolle deploys |
+
+## ACTIVE / PLANNED — huidige ontwikkelrichting
+
+| # | Taak | Status | Notitie |
+|---|---|---|---|
+| 1 | Rules-engine-fixes: `outside_hours` dode code, 0-truthiness, geofence enter/exit | **ACTIVE** | functioneel gebrek, geen security; `audits/CODE-REVIEW` #9/P1 |
+| 2 | Event-spam: cooldown verlengen + `processStaleEvents` aansluiten | **ACTIVE** | idem |
+| 3 | Review #6: `event_id`-DoS + idempotentie (globale unieke constraint) | **PLANNED** | vraagt schema-wijziging |
+| 4 | Review #7: source-name squatting | **PLANNED** | idem |
+| 5 | Review #10: handmatige tracker wordt direct `verified` | **PLANNED** | semantiek-beslissing nodig |
+| 6 | Plan 05: bronkeuze app/apparaat per voertuig | **PLANNED** | overlap met Plan 09 `sourceType` — herscopen vóór bouw |
+| 7 | Plan 06: CSV batch-import apparaten | **PLANNED** | deels overbodig door auto-registration; waarde = batch-koppeling |
+| 8 | History-datumkiezer + kaart-link bij events | **PLANNED** | Phase 4-rest |
+| 9 | UX-consolidatie: `apiRequest` overal, gedeelde dialogs/toasts | **PLANNED** | Phase 4-rest |
+| 10 | APK release-signing (nu debug) | **PLANNED** | |
+| 11 | FMC920: uitgaande commando's / DOUT1 / codec-12 | **PLANNED** | audits/FMC920-GAP-1 |
+| 12 | FMC920: live verbindingsstatus op de kaart (nu afgeleid van lastSeen) | **PLANNED** | GAP-5 |
+| 13 | Codec 16-ondersteuning | **PLANNED** | parser dekt 8/8E |
+| 14 | 2FA, volledige CSP, CI-pipeline | **PLANNED** | bewust uitgesteld (RP003) |
+| 15 | Test-herstel: `test-trackers.mts` (oud IngestSource-model) + `test-trackers-ui.mts` (selectors) | **ACTIVE** | test-drift, geen productiebug |
+| 16 | RP002 financieel rapport (Word, eindtabel 10–80 apparaten) | **BLOCKED** | wacht op 3 aankoopbedragen van de klant |
+
+## DONE — voltooide fase-plannen (verplaatst naar `planning/finished/`)
+
+| Plan | Onderwerp | Afgerond |
+|---|---|---|
+| 03 | Accounts, home, dashboard, locatiebeheer | 2026-10 |
+| 04 | FMC920 codec-8E parse-bug | 2026-11-14 |
+| 08 | Phase 1 codebase-audit + cleanup (security, map-refactor) | 2026-11-14 |
+| 09 | Phase 2 unified trackers (auto-registration, mobiele app) | 2026-11-15 |
+
+## CANCELED — behoort bij verouderde architectuur (`planning/geannuleerd/`, `archive/`)
+
+| Item | Reden |
+|---|---|
+| Plan 02 (MVP v3 ontwerp: organizations, owner/dispatcher/worker, 5-dim status) | **Nooit gebouwd** — schema heeft `Role = user\|admin`; opgevolgd door Plan 03/09-architectuur. Was onterecht "afgerond" gestempeld. |
+| MVP v1-plan (PostGIS, Auth.js, tracking_sessions, /api/v1) | Vervangen door huidige stack (Prisma + eigen DB-sessies + /api) |
+| MVP v2 (heartbeat, location_shares, 4-status model) | Vervangen; `lastHeartbeatAt` is een dood veld |
+| Python-listener + FastAPI (`archive/PYTHON-listener/`) | Experiment; productiepad = `teltonika/server.mjs` |
+| Pinggy/bore-tunnels (`archive/fmc920-pinggy-tcp.md`, RP001) | Vervangen door nginx-stream op VPS |
+| front-end-mockup (`archive/front-end-mockup/`) | Vervangen door de Next.js-app |
+| agent-commando.md (computeWorkerStatus, location_shares-conventies) | Beschreef MVP v2-wereld; overleden |
+| Hetzner/Ubuntu provisioning (`archive/VPS-PROVISIONING-CHECKLIST.md`) | Netcup/Debian = de echte server (`deploy/RUNBOOK-NETCUP.md`) |
+| Open registratie, /setup-pagina, QR-flow | Bewust teruggedraaid (publieke registratie uit) |
+
+## Historisch — bewaard als bewijs/achtergrond
+
+| Document | Waarde |
+|---|---|
+| `audits/FMC920-COMPATIBILITY-AUDIT.md` (2026-10-19) | Tijdperk vóór TLS/dedupe — gaps 2/3 inmiddels gefixt; live gaps: DOUT1 (11) + verbindingsstatus (12) |
+| `reports/RP001` | Eerste FMC920-connectie via Pinggy (~80%) — opgevolgd door productie |
+| `reports/RP003` | Stakeholder-overzicht fase 1–2; testtabellen accuraat, "nog te verifiëren"-lijst grotendeels opgelost |
+| `docs/beslissingen/` 003/004/007/008/009/011 | Beslissingen met "superseded"-header (zie kop in elk bestand) |

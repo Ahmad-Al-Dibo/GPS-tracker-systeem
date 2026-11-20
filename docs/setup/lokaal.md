@@ -15,24 +15,19 @@ npm start
 
 De website draait nu op `http://localhost:3000`.
 
-## 3. Cloud-link maken (om te delen)
+## 3. Cloud-link maken (optioneel, alleen voor delen tijdens ontwikkeling)
 
-Open een **nieuw** PowerShell-venster en voer uit:
+Voor een **korte demo** kun je een tijdelijke tunnel gebruiken:
 
 ```powershell
 cd D:\AhmadAlDibo-WORKSPACE\Real-Work\GPS-tracking-system
 npx --yes cloudflared tunnel --url http://127.0.0.1:3000
 ```
 
-Na ~15 seconden verschijnt er een regel zoals:
-
-```
-https://some-random-words.trycloudflare.com
-```
-
-**Die link kun je nu delen.** Iedereen met internet kan de site openen.
-
-> **Belangrijk:** deze link verandert elke keer als je cloudflared opnieuw start. De tunnel moet blijven draaien (laat het venster open).
+> ⚠️ De link verandert bij elke herstart en de tunnel moet blijven draaien.
+> Op sommige netwerken wordt cloudflared geblokkeerd (poort 7844).
+> **Productie draait op `https://autosab.duckdns.org`** (Netcup VPS) — zie
+> `docs/operations/deployment.md`.
 
 ## 4. Inloggen
 

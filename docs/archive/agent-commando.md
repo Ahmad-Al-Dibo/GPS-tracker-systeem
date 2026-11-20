@@ -1,5 +1,9 @@
 # Agent Commando — werkcommando's voor deze repo
 
+> **STATUS: GEANNULEERD** — beschrijft MVP-v2-conventies (`computeWorkerStatus`,
+> `location_shares`, demo-worker-account) die niet meer bestaan. Zie
+> `docs/STATUS.md` en `docs/architecture/CODEBASE_GUIDE.md` voor de actuele stand.
+
 Korte commando's en conventies zodat elke agent-sessie dezelfde stappen volgt.
 
 ## Basis
