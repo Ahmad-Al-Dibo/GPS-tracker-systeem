@@ -131,6 +131,37 @@ export type MapLayers = {
   locations: MapLocation[];
 };
 
+export type OverviewData = {
+  totalVehicles: number;
+  online: number;
+  offline: number;
+  moving: number;
+  stationary: number;
+  openEvents: number;
+  openTasks: number;
+  unreadNotifications: number;
+  recentEvents: {
+    id: string;
+    vehicleName: string;
+    ruleName: string;
+    severity: string;
+    status: string;
+    startTime: string;
+    measuredValue: number | null;
+  }[];
+  serverTime: string;
+};
+
+/** Dashboard-overzicht uit /api/overview (KPI's + recente events). */
+export function useOverview(intervalMs: number | null = 15_000) {
+  const { data, error, reload } = usePoll<OverviewData | null>(async (signal) => {
+    const res = await fetch("/api/overview", { cache: "no-store", signal });
+    const d = (await getJson(res, "Overzicht")) as OverviewData;
+    return d;
+  }, intervalMs);
+  return { overview: data, loading: data == null && !error, error, reload };
+}
+
 /** Kaartlagen: actieve geofences + beheerde locaties in één poll.
  * Bij fout in één van beide blijft de vorige laadstand staan + error. */
 export function useMapLayers(intervalMs: number | null = 30_000) {

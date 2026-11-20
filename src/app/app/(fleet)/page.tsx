@@ -8,7 +8,7 @@ import dynamic from "next/dynamic";
 import MapFilterControl from "@/components/map-filters";
 import { useMapFilters, applyLocationFilters } from "@/lib/map-filters";
 import { toMapVehicles, type VehicleSourceRow } from "@/lib/map-data";
-import { useVehicleList, useMapLayers } from "@/lib/use-map-data";
+import { useVehicleList, useMapLayers, useOverview } from "@/lib/use-map-data";
 import { ErrorBanner } from "@/components/ui";
 import { formatDateTime, formatTime } from "@/lib/format";
 import {
@@ -81,6 +81,7 @@ export default function OverviewPage() {
   // toont geen eigen statistieken meer — de kaart is de kern.
   const { vehicles, loading, error: vehiclesError } = useVehicleList(10_000);
   const { zones, locations: layerLocations, error: layersError } = useMapLayers(10_000);
+  const { overview } = useOverview(15_000);
 
   const rows: DashboardVehicle[] = vehicles;
   const selected = selectedId ? (rows.find((v) => v.id === selectedId) ?? null) : null;
@@ -148,9 +149,56 @@ export default function OverviewPage() {
         </ErrorBanner>
       )}
 
+      {/* Operationele KPI's + recente meldingen (Phase 4) */}
+      {overview && (
+        <div className="mb-3 space-y-2 lg:mb-4">
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+            {[
+              { label: "Totaal", value: overview.totalVehicles, tone: "text-slate-800" },
+              { label: "Online", value: overview.online, tone: "text-emerald-600" },
+              { label: "Offline", value: overview.offline, tone: "text-slate-400" },
+              { label: "Rijdt", value: overview.moving, tone: "text-blue-600" },
+              { label: "Stilstand", value: overview.stationary, tone: "text-slate-600" },
+              { label: "Open alerts", value: overview.openEvents, tone: "text-amber-600" },
+              { label: "Open taken", value: overview.openTasks, tone: "text-violet-600" },
+            ].map((k) => (
+              <div key={k.label} className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm">
+                <div className="text-[10px] uppercase tracking-wide text-slate-400">{k.label}</div>
+                <div className={`text-lg font-semibold leading-tight ${k.tone}`}>{k.value}</div>
+              </div>
+            ))}
+          </div>
+
+          {overview.recentEvents.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs shadow-sm">
+              <span className="font-semibold text-slate-500">Recente meldingen:</span>
+              {overview.recentEvents.slice(0, 3).map((e) => (
+                <a
+                  key={e.id}
+                  href="/app/alerts"
+                  className="flex items-center gap-1.5 text-slate-600 hover:text-slate-900"
+                  title={`${e.ruleName} — ${e.vehicleName}`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      e.severity === "critical" ? "bg-red-500" : e.severity === "warning" ? "bg-amber-500" : "bg-slate-400"
+                    }`}
+                  />
+                  <span className="max-w-[160px] truncate">{e.vehicleName}</span>
+                  <span className="text-slate-400">· {e.ruleName}</span>
+                </a>
+              ))}
+              <a href="/app/alerts" className="ml-auto text-blue-600 hover:underline">
+                Alle alerts
+              </a>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row lg:gap-6">
         {/* Kaart — vult op lg+, vaste hoogte onder lg */}
-        <section className="relative h-[55vh] min-h-[300px] shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:h-auto lg:min-h-0 lg:flex-1 lg:shrink">
+        <section className="relative h-[38vh] min-h-[220px] max-h-[360px] shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:h-auto lg:min-h-0 lg:max-h-none lg:flex-1 lg:shrink">
           <TrackingMap
             vehicles={visible.vehicles ? mapVehicles : []}
             zones={visible.zones ? zones : []}
@@ -212,7 +260,7 @@ export default function OverviewPage() {
             </div>
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto p-2" aria-busy={loading}>
+          <div className="min-h-0 flex-1 overflow-y-auto p-2 " aria-busy={loading}>
             {loading ? (
               <div className="flex flex-col gap-1.5" aria-hidden="true">
                 {[0, 1, 2, 3, 4].map((i) => (
@@ -220,9 +268,9 @@ export default function OverviewPage() {
                 ))}
               </div>
             ) : rows.length === 0 ? (
-              <p className="p-6 text-center text-sm text-slate-400">Geen voertuigen.</p>
+              <p className="p-6 text-center text-sm text-slate-400 ">Geen voertuigen.</p>
             ) : (
-              <ul className="flex flex-col gap-1.5">
+              <ul className="flex flex-col gap-1.5 scrollbar-thin scrollbar-track-slate-100 scrollbar-thumb-slate-300 scrollbar-thumb-rounded-full height-[calc(100%-0.5rem)]">
                 {rows.map((v) => {
                   const status = toSignalStatus(v.status);
                   const label = v.statusLabel ?? signalStatusLabel(status);

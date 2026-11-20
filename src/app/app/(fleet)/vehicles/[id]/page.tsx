@@ -3,7 +3,13 @@
 // Voertuig-detailpagina — light theme, mockup-stijl
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import { DocumentList, FileUploader, useDocuments } from "@/components/upload";
+
+const TrackingMap = dynamic(() => import("@/components/tracking-map"), {
+  ssr: false,
+  loading: () => <div className="h-[260px] animate-pulse rounded-lg bg-slate-100" />,
+});
 import { ErrorBanner } from "@/components/ui";
 import { formatDateTime } from "@/lib/format";
 
@@ -63,6 +69,9 @@ export default function VehicleDetailPage() {
   const { documents: photos, refresh: refreshPhotos } = useDocuments("vehicle", id, "photo");
   const { documents: attachments, refresh: refreshAttachments } = useDocuments("vehicle", id, "document");
 
+  // GPS-historie voor de mini-kaart (Phase 4).
+  const [trail, setTrail] = useState<[number, number][]>([]);
+
   const [vehicle, setVehicle] = useState<VehicleDetail | null>(null);
   const [persons, setPersons] = useState<PersonOption[]>([]);
   const [editing, setEditing] = useState(false);
@@ -90,6 +99,7 @@ export default function VehicleDetailPage() {
         yearOfBuild: d.yearOfBuild, chassisNumber: d.chassisNumber,
         startingKm: d.startingKm, vehicleGroup: d.vehicleGroup,
         notes: d.notes, iconEmoji: d.iconEmoji,
+        description: d.description, isActive: d.isActive,
       });
     } else {
       router.push("/app/vehicles");
@@ -107,6 +117,24 @@ export default function VehicleDetailPage() {
   }, [id, router]);
 
   useEffect(() => { void load(); }, [load]);
+
+  // GPS-historie (trail) ophalen zodra de voertuignaam bekend is.
+  useEffect(() => {
+    let active = true;
+    const sourceName = vehicle?.name;
+    if (!sourceName) return;
+    fetch(`/api/ingest/sources/${encodeURIComponent(sourceName)}?limit=200`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { trail?: { latitude: number; longitude: number }[] } | null) => {
+        if (active && d?.trail) {
+          setTrail(d.trail.map((p) => [p.latitude, p.longitude] as [number, number]));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [vehicle?.name]);
 
   async function save() {
     setError(null);
@@ -279,6 +307,28 @@ export default function VehicleDetailPage() {
                 />
               </label>
               <label className="text-sm sm:col-span-2 text-slate-700">
+                Beschrijving
+                <textarea value={String(form.description ?? "")}
+                  onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  rows={2}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-100"
+                />
+              </label>
+              <label className="text-sm text-slate-700">
+                Icoon (emoji)
+                <input value={String(form.iconEmoji ?? "")} maxLength={8}
+                  onChange={(e) => setForm({ ...form, iconEmoji: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-100"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox"
+                  checked={form.isActive !== false}
+                  onChange={(e) => setForm({ ...form, isActive: e.target.checked })}
+                />
+                Voertuig actief
+              </label>
+              <label className="text-sm sm:col-span-2 text-slate-700">
                 Notities
                 <textarea value={String(form.notes ?? "")}
                   onChange={(e) => setForm({ ...form, notes: e.target.value })}
@@ -382,6 +432,79 @@ export default function VehicleDetailPage() {
               <DocumentList documents={attachments} onChanged={refreshAttachments} />
             )}
           </div>
+        </div>
+
+        {/* Locatie & GPS-historie (Phase 4) */}
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="mb-3 font-semibold text-slate-900">Locatie &amp; GPS-historie</h2>
+          {vehicle.latitude != null && vehicle.longitude != null ? (
+            <div className="overflow-hidden rounded-lg border border-slate-100">
+              <TrackingMap
+                vehicles={[
+                  {
+                    id: vehicle.id,
+                    name: vehicle.displayName,
+                    iconEmoji: vehicle.iconEmoji,
+                    latitude: vehicle.latitude,
+                    longitude: vehicle.longitude,
+                    speedKmh: vehicle.speedKmh ?? null,
+                    moving: false,
+                    status: "recent",
+                    observedAt: new Date().toISOString(),
+                  },
+                ]}
+                zones={[]}
+                locations={[]}
+                selectedId={vehicle.id}
+                showNames
+                showSpeed
+              />
+            </div>
+          ) : (
+            <p className="text-sm text-slate-400">
+              Nog geen positie ontvangen — de tracker stuurt automatisch zodra er een GPS-fix is.
+            </p>
+          )}
+          {trail.length > 1 && (
+            <p className="mt-2 text-xs text-slate-400">
+              Historie: {trail.length} punten zichtbaar op de kaart.
+            </p>
+          )}
+        </div>
+
+        {/* Taken (Phase 4) */}
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="mb-3 font-semibold text-slate-900">Taken</h2>
+          {vehicle.tasks.length > 0 ? (
+            <ul className="space-y-2">
+              {vehicle.tasks.map((t) => (
+                <li key={t.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 px-3 py-2">
+                  <div>
+                    <p className="text-sm text-slate-800">{t.title}</p>
+                    {t.assignee && <p className="text-xs text-slate-400">{t.assignee}</p>}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] ${
+                      t.priority === "high" ? "bg-red-100 text-red-700"
+                        : t.priority === "medium" ? "bg-amber-100 text-amber-700"
+                        : "bg-slate-100 text-slate-600"
+                    }`}>
+                      {t.priority === "high" ? "Hoog" : t.priority === "medium" ? "Midden" : "Laag"}
+                    </span>
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] ${
+                      t.status === "done" ? "bg-emerald-100 text-emerald-700"
+                        : t.status === "in_progress" ? "bg-blue-100 text-blue-700"
+                        : "bg-slate-100 text-slate-600"
+                    }`}>
+                      {t.status === "done" ? "Klaar" : t.status === "in_progress" ? "Bezig" : "Open"}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-400">Geen taken voor dit voertuig.</p>
+          )}
         </div>
 
         {/* Gekoppelde hardware-apparaten (US-12) */}

@@ -252,7 +252,7 @@ export default function DevPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-slate-700">API-fouten (status ≥ 400)</h2>
           <button className="text-sm border border-slate-300 bg-white hover:bg-slate-100 px-2.5 py-1 text-slate-600" onClick={() => {
-            showApiErrors ? setShowApiErrors(false) : setShowApiErrors(true);
+            setShowApiErrors(!showApiErrors);
             if (!showApiErrors) {
               void loadErrors();
             } else {
