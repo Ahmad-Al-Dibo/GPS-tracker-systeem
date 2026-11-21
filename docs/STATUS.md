@@ -84,7 +84,10 @@ Statussen: **DONE** (geverifieerd in code/productie) · **ACTIVE** (lopend) ·
   Turbopack-watcher soms in een toestand waarbij pagina's blijven herladen
   ("Fast Refresh rebuilding" zonder wijzigingen) — `test:map`/`test-trackers-ui`
   hangen dan bij het inlogscherm. **Niet productie-relevant** (geen HMR in
-  productiebuilds); werkoplossing: dev-server herstarten vóór browsertesten.
+  productiebuilds); werkoplossing: dev-server herstarten. Productie is hierop
+  GEVERIFIEERD (2026-11-21): https://autosab.duckdns.org/login?callbackUrl=...
+  rendert normaal, geen loop — productiebuild heeft geen HMR/watcher. Zie ook
+  `test:map` draaide meermaals 18/18 op een verse server (2026-11-20/21). vóór browsertesten.
   `test:map` draaide meermaals 18/18 op een verse server (2026-11-20/21).
 - **Flakieke externe afhankelijkheden in tests**: de geocode-check in `test:map`
   hangt aan de externe geocode-API (op sommige netwerken geblokkeerd) — bij
