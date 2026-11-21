@@ -684,11 +684,45 @@ model Task {
   event    Event?        @relation(fields: [eventId], references: [id], onDelete: SetNull)
   creator  User          @relation("TaskCreator", fields: [creatorId], references: [id])
   assignee User?         @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  validations TaskValidation[]
 
   @@index([status])
   @@index([assigneeId])
   @@index([status, dueDate])
   @@map("tasks")
+}
+
+/// Validatie op een taak — bv. "auto moet om HH:mm op locatie zijn, anders melding"
+model TaskValidation {
+  id       String  @id @default(uuid()) @db.Uuid
+  taskId   String  @map("task_id") @db.Uuid
+  enabled  Boolean @default(true)
+  /// Situatie-type; nu "location_at_time" (voertuig moet op locatie zijn)
+  type     String  @default("location_at_time")
+  /// Controletijd "HH:mm" (op de vervaldatum van de taak; zonder datum dagelijks)
+  atTime   String? @map("at_time")
+  /// Oorspronkelijk adres (bv. "Karel Doormanstraat 59, Haaksbergen")
+  address  String?
+  latitude  Float?
+  longitude Float?
+  /// Geocode-uitkomst: valid | invalid | none
+  geocodeStatus String @default("none") @map("geocode_status")
+  geocodeLabel  String? @map("geocode_label")
+  /// Eigen meldingstekst (leeg = automatisch bericht); placeholder {vehicle}
+  message   String?
+  /// Toegestane afstand in meters
+  radiusM   Int     @default(150) @map("radius_m")
+  /// Evaluatie (idempotent)
+  checkedAt DateTime? @map("checked_at")
+  lastResult String?  @map("last_result") /// ok | violated
+  violatedNotifiedAt DateTime? @map("violated_notified_at")
+
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([enabled, atTime])
+  @@map("task_validations")
 }
 
 // ─── Notifications ──────────────────────────────────────

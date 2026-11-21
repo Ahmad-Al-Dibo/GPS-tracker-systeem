@@ -4,16 +4,18 @@
 //  2. Data-niveau: de job zelf is idempotent (dubbele uitvoering = zelfde resultaat).
 import { prisma } from "@/lib/db";
 import { getDueSlots, DEFAULT_DEADLINE_SCHEDULE } from "@/lib/jobs/schedule";
-import { runDeadlineCheck, type DeadlineCheckResult } from "@/lib/jobs/deadline-check";
+import { runDeadlineCheck } from "@/lib/jobs/deadline-check";
+import { runLocationCheck, type LocationCheckResult } from "@/lib/jobs/location-check";
 
 export const JOB_DEADLINE_CHECK = "deadline-check";
+export const JOB_LOCATION_CHECK = "location-check";
 
 export type RunSummary = {
   processed: number;
   skipped: number;
   failed: number;
-  results: ({ slot: string } & DeadlineCheckResult)[];
-  detail: { slot: string; result?: DeadlineCheckResult; error?: string }[];
+  results: { slot: string; [key: string]: string | number }[];
+  detail: { slot: string; result?: Record<string, number>; error?: string }[];
 };
 
 function isUniqueViolation(err: unknown): boolean {
@@ -113,6 +115,67 @@ export async function runDueJobs(opts?: {
       summary.failed++;
       summary.detail.push({ slot: slot.key, error: message });
       console.error(`[jobs] ${slot.key} → MISLUKT: ${message}`);
+    }
+  }
+
+  // ── Locatiecontroles (taakvalidaties): dynamische slots = unieke atTimes ──
+  const withTime = await prisma.taskValidation.findMany({
+    where: { enabled: true, atTime: { not: null } },
+    select: { atTime: true },
+  });
+  const locSchedule = [...new Set(withTime.map((v) => v.atTime as string))].sort();
+  if (locSchedule.length > 0) {
+    const locSlots = getDueSlots(JOB_LOCATION_CHECK, now, locSchedule, timeZone, opts?.lookbackDays);
+    for (const slot of locSlots) {
+      let runId: string;
+      try {
+        const run = await prisma.jobRun.create({
+          data: { jobName: JOB_LOCATION_CHECK, slotKey: slot.key, status: "running" },
+        });
+        runId = run.id;
+      } catch (err) {
+        if (isUniqueViolation(err)) {
+          summary.skipped++;
+          continue;
+        }
+        throw err;
+      }
+
+      const startedAt = Date.now();
+      try {
+        const result: LocationCheckResult = await runLocationCheck(now, timeZone);
+        await prisma.jobRun.update({
+          where: { id: runId },
+          data: {
+            status: "success",
+            finishedAt: new Date(),
+            durationMs: Date.now() - startedAt,
+            result: result as unknown as Record<string, number>,
+          },
+        });
+        summary.processed++;
+        summary.results.push({ ...result, slot: slot.key });
+        summary.detail.push({ slot: slot.key, result });
+        console.log(
+          `[jobs] ${slot.key} → locatiecontrole (geëvalueerd: ${result.evaluated}, ok: ${result.ok}, overtreden: ${result.violated}, gemeld: ${result.notified})`
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        await prisma.jobRun
+          .update({
+            where: { id: runId },
+            data: {
+              status: "failed",
+              finishedAt: new Date(),
+              durationMs: Date.now() - startedAt,
+              error: message,
+            },
+          })
+          .catch(() => undefined);
+        summary.failed++;
+        summary.detail.push({ slot: slot.key, error: message });
+        console.error(`[jobs] ${slot.key} → MISLUKT (locatiecontrole): ${message}`);
+      }
     }
   }
 

@@ -1,8 +1,32 @@
 ﻿"use client";
 
 // Taken-pagina — toewijzen aan persoon en/of voertuig
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { ErrorBanner } from "@/components/ui";
+import type { MapLocation } from "@/components/tracking-map";
+
+const TrackingMap = dynamic(() => import("@/components/tracking-map"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-full items-center justify-center bg-slate-100 text-sm text-slate-400">
+      Kaart laden…
+    </div>
+  ),
+});
+
+type TaskValidation = {
+  id: string;
+  enabled: boolean;
+  atTime: string | null;
+  address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  geocodeStatus: string;
+  geocodeLabel: string | null;
+  message: string | null;
+  lastResult: string | null;
+};
 
 type Task = {
   id: string;
@@ -15,6 +39,7 @@ type Task = {
   assignee: { username: string } | null;
   creator: { username: string };
   createdAt: string;
+  validations: TaskValidation[];
 };
 
 type VehicleOption = {
@@ -75,6 +100,19 @@ export default function TasksPage() {
   const [vehiclePersons, setVehiclePersons] = useState<PersonOption[]>([]);
   // Of de gebruiker expliciet "geen persoon" heeft gekozen
   const [noPerson, setNoPerson] = useState(false);
+  // Validatie-blok (situatie: auto moet op locatie zijn, anders melding)
+  const [validation, setValidation] = useState({
+    enabled: false,
+    atTime: "",
+    address: "",
+    latitude: null as number | null,
+    longitude: null as number | null,
+    geocodeStatus: "none" as "none" | "pending" | "valid" | "invalid",
+    geocodeLabel: "",
+    message: "",
+  });
+  const geoSeqRef = useRef(0);
+  const [showMap, setShowMap] = useState(false);
 
   const load = useCallback(async () => {
     const params = statusFilter ? `?status=${statusFilter}` : "";
@@ -114,8 +152,77 @@ export default function TasksPage() {
     setNoPerson(false);
   }, [form.vehicleId, vehicles]);
 
+  // Adres automatisch geocoderen (debounced) — direct geldig/ongeldig-melding
+  useEffect(() => {
+    if (!validation.enabled) return;
+    const addr = validation.address.trim();
+    if (addr.length < 5) {
+      setValidation((v) =>
+        v.geocodeStatus === "none" && !v.geocodeLabel
+          ? v
+          : { ...v, geocodeStatus: "none", geocodeLabel: "", latitude: null, longitude: null }
+      );
+      return;
+    }
+    const seq = ++geoSeqRef.current;
+    const timer = setTimeout(async () => {
+      setValidation((v) => ({ ...v, geocodeStatus: "pending" }));
+      try {
+        const res = await fetch(`/api/geocode?q=${encodeURIComponent(addr)}`);
+        const d = await res.json().catch(() => null);
+        if (seq !== geoSeqRef.current) return;
+        const first = res.ok && Array.isArray(d?.results) ? d.results[0] : null;
+        if (first && typeof first.latitude === "number" && typeof first.longitude === "number") {
+          setValidation((v) => ({
+            ...v,
+            geocodeStatus: "valid",
+            geocodeLabel: typeof first.label === "string" ? first.label : addr,
+            latitude: first.latitude,
+            longitude: first.longitude,
+          }));
+        } else {
+          setValidation((v) => ({
+            ...v,
+            geocodeStatus: "invalid",
+            geocodeLabel: "",
+            latitude: null,
+            longitude: null,
+          }));
+        }
+      } catch {
+        if (seq === geoSeqRef.current) {
+          setValidation((v) => ({ ...v, geocodeStatus: "invalid" }));
+        }
+      }
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [validation.enabled, validation.address]);
+
   async function createTask() {
     setError(null);
+    // Validatie-eisen
+    if (validation.enabled) {
+      if (!form.vehicleId) {
+        setError("Kies een voertuig voor de locatievalidatie");
+        return;
+      }
+      if (!validation.atTime) {
+        setError("Vul een controletijd in voor de validatie");
+        return;
+      }
+      if (!validation.address.trim()) {
+        setError("Vul een locatie in voor de validatie");
+        return;
+      }
+      if (
+        validation.geocodeStatus !== "valid" ||
+        validation.latitude == null ||
+        validation.longitude == null
+      ) {
+        setError("De locatie is (nog) niet geldig gecodeerd — wacht op de indicatie of corrigeer het adres");
+        return;
+      }
+    }
     try {
       const res = await fetch("/api/tasks", {
         method: "POST",
@@ -127,6 +234,18 @@ export default function TasksPage() {
           dueDate: form.dueDate || null,
           vehicleId: form.vehicleId || null,
           assigneeId: noPerson ? null : form.assigneeId || null,
+          validation: validation.enabled
+            ? {
+                type: "location_at_time",
+                atTime: validation.atTime || null,
+                address: validation.address.trim(),
+                latitude: validation.latitude,
+                longitude: validation.longitude,
+                geocodeStatus: "valid",
+                geocodeLabel: validation.geocodeLabel || null,
+                message: validation.message.trim() || null,
+              }
+            : null,
         }),
       });
       if (!res.ok) {
@@ -138,6 +257,16 @@ export default function TasksPage() {
       setForm({ title: "", description: "", priority: "medium", dueDate: "", vehicleId: "", assigneeId: "" });
       setNoPerson(false);
       setVehiclePersons([]);
+      setValidation({
+        enabled: false,
+        atTime: "",
+        address: "",
+        latitude: null,
+        longitude: null,
+        geocodeStatus: "none",
+        geocodeLabel: "",
+        message: "",
+      });
       void load();
     } catch {
       setError("Netwerkfout");
@@ -158,6 +287,26 @@ export default function TasksPage() {
     await fetch(`/api/tasks/${id}`, { method: "DELETE" });
     void load();
   }
+
+  // Validatielocaties voor de kaart (alle taken met geldig gecodeerde locaties)
+  const mapLocations: MapLocation[] = tasks.flatMap((t) =>
+    (t.validations ?? [])
+      .filter(
+        (v) => v.enabled && v.latitude != null && v.longitude != null && v.geocodeStatus === "valid"
+      )
+      .map((v) => ({
+        id: v.id,
+        name: v.address ?? "Locatie",
+        address: v.geocodeLabel ?? v.address ?? "",
+        latitude: v.latitude as number,
+        longitude: v.longitude as number,
+        type: "permanent" as const,
+        color: null,
+        isExpired: false,
+        expiresAt: null,
+        notes: `Taak: ${t.title}${v.atTime ? ` · om ${v.atTime}` : ""}`,
+      }))
+  );
 
   return (
     <div className="p-4 lg:p-6">
@@ -180,6 +329,12 @@ export default function TasksPage() {
             <option value="cancelled">Geannuleerd</option>
           </select>
           <button
+            onClick={() => setShowMap((s) => !s)}
+            className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            {showMap ? "📍 Kaart sluiten" : "📍 Kaart"}
+          </button>
+          <button
             onClick={() => setShowForm(true)}
             className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
           >
@@ -189,6 +344,13 @@ export default function TasksPage() {
       </div>
 
       <ErrorBanner>{error}</ErrorBanner>
+
+      {/* Validatielocaties op de kaart (toggle) */}
+      {showMap && (
+        <div className="mb-6 h-[380px] overflow-hidden rounded-xl border border-slate-200 shadow-sm">
+          <TrackingMap vehicles={[]} locations={mapLocations} />
+        </div>
+      )}
 
       {/* Nieuw taak-formulier */}
       {showForm && (
@@ -302,6 +464,72 @@ export default function TasksPage() {
             </label>
           </div>
 
+          {/* Validatie-blok: checkbox per situatie */}
+          <h3 className="mb-2 mt-4 text-sm font-semibold text-slate-900">Validatie</h3>
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              checked={validation.enabled}
+              onChange={(e) => setValidation({ ...validation, enabled: e.target.checked })}
+              className="h-4 w-4"
+            />
+            ☑ Auto moet op locatie zijn — anders melding
+          </label>
+          {validation.enabled && (
+            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="text-sm text-slate-700">
+                  Controletijd *
+                  <input
+                    type="time"
+                    value={validation.atTime}
+                    onChange={(e) => setValidation({ ...validation, atTime: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </label>
+                <label className="text-sm text-slate-700">
+                  Locatie * (wordt automatisch gecodeerd)
+                  <input
+                    value={validation.address}
+                    onChange={(e) => setValidation({ ...validation, address: e.target.value })}
+                    placeholder="Karel Doormanstraat 59, Haaksbergen"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400"
+                  />
+                </label>
+              </div>
+              {/* Directe geocode-indicatie */}
+              <div className="mt-2 text-xs">
+                {validation.geocodeStatus === "pending" && (
+                  <span className="text-slate-500">⏳ Locatie coderen…</span>
+                )}
+                {validation.geocodeStatus === "valid" && (
+                  <span className="text-green-600">
+                    ✓ Geldige locatie: {validation.geocodeLabel}
+                    {validation.latitude != null && validation.longitude != null &&
+                      ` (${validation.latitude.toFixed(5)}, ${validation.longitude.toFixed(5)})`}
+                  </span>
+                )}
+                {validation.geocodeStatus === "invalid" && (
+                  <span className="text-red-600">
+                    ✗ Locatie niet gevonden — controleer het adres
+                  </span>
+                )}
+                {validation.geocodeStatus === "none" && validation.address.trim().length > 0 && (
+                  <span className="text-slate-400">Typ minimaal 5 tekens om te coderen</span>
+                )}
+              </div>
+              <label className="mt-3 block text-sm text-slate-700">
+                Meldingstekst (optioneel)
+                <input
+                  value={validation.message}
+                  onChange={(e) => setValidation({ ...validation, message: e.target.value })}
+                  placeholder="Leeg = automatisch bericht; {vehicle} = voertuignaam"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400"
+                />
+              </label>
+            </div>
+          )}
+
           {form.vehicleId && vehiclePersons.length > 0 && (
             <p className="mt-2 text-xs text-slate-400">
               💡 {vehiclePersons.length} persoon/persoonen gekoppeld aan dit voertuig —
@@ -360,6 +588,19 @@ export default function TasksPage() {
                     </>
                   )}
                 </p>
+                {t.validations
+                  ?.filter((v) => v.enabled && v.address)
+                  .map((v) => (
+                    <p key={v.id} className="mt-1 text-xs text-slate-600">
+                      📍 {v.atTime ?? "—"} · {v.address}
+                      {v.lastResult === "violated" && (
+                        <span className="font-medium text-red-500"> · ⚠ niet op locatie</span>
+                      )}
+                      {v.lastResult === "ok" && (
+                        <span className="font-medium text-green-600"> · ✓ op locatie</span>
+                      )}
+                    </p>
+                  ))}
               </div>
               <div className="flex shrink-0 gap-2">
                 {t.status !== "done" && (
