@@ -224,7 +224,7 @@ export default function LiveMapPage() {
       {/* Mobiel: kaart eerst (vaste hoogte), lijst eronder. Desktop: lijst links, kaart rechts. */}
       <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[320px_1fr]">
         {/* Voertuigenlijst — licht thema, begrensde hoogte op mobiel */}
-        <aside className="max-h-[38vh] overflow-y-auto border-b border-slate-200 bg-gradient-to-b from-slate-50 to-white p-3 order-2 lg:order-1 lg:max-h-none lg:border-b-0 lg:border-r">
+        <aside className="max-h-[38vh] overflow-y-auto border-b border-slate-200 bg-white p-3 order-2 lg:order-1 lg:max-h-none lg:border-b-0 lg:border-r">
           <ul className="flex flex-col gap-2">
             {sources.map((s) => (
               <li

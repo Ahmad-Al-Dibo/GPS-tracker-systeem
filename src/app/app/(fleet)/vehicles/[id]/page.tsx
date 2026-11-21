@@ -539,7 +539,7 @@ export default function VehicleDetailPage() {
                 {vehicle.devices.map((d) => (
                   <li
                     key={d.id}
-                    className="group flex flex-col gap-2.5 rounded-lg border border-slate-100 bg-gradient-to-r from-slate-50 to-white px-3.5 py-2.5 transition-shadow hover:shadow-md sm:flex-row sm:items-center sm:justify-between"
+                    className="group flex flex-col gap-2.5 rounded-lg border border-slate-100 bg-white px-3.5 py-2.5 transition-shadow hover:shadow-md sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="flex items-center gap-3">
                       <span className="relative flex h-2.5 w-2.5 flex-none">

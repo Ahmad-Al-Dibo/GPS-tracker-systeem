@@ -118,12 +118,17 @@ async function main() {
     check(false, "map: gezaaid voertuig zichtbaar in lijst");
   }
 
-  // Zoekbalk werkt (typ → resultaten of nette fout)
+  // Zoekbalk werkt (typ → resultaten of nette fout). Wacht op het element
+  // zelf (debounce 450ms + externe geocode ~0,5–2s) i.p.v. een vaste timer.
   await search.fill("Haaksbergen");
-  await page.waitForTimeout(1500); // debounce 450ms + request
-  const resultsOrError = await page.locator(
-    'ul[role="listbox"], div:has-text("Geen resultaten"), div:has-text("Netwerkfout")'
-  ).count();
+  const resultsOrError = await page
+    .locator(
+      'ul[role="listbox"], div:has-text("Geen resultaten"), div:has-text("Netwerkfout")'
+    )
+    .first()
+    .waitFor({ state: "visible", timeout: 10_000 })
+    .then(() => 1)
+    .catch(() => 0);
   check(resultsOrError > 0, "map: zoekactie toont resultaten/foutmelding");
 
   // ── (Historie: op /app/map — HistoryPanel bij voertuigselectie; paneelfilterchecks hierboven) ──
@@ -171,9 +176,11 @@ async function main() {
   check(true, "locations: kaart rendert");
 
   // ── Dashboard ──
+  // Kaart/voertuigenlijst zijn bewust van het dashboard gehaald (gebruikers-
+  // verzoek); het dashboard toont nu KPI's + bento in plaats van een kaart.
   await page.goto(`${BASE}/app`, { waitUntil: "load", timeout: 30000 });
-  await page.waitForSelector(".leaflet-container", { timeout: 15000 });
-  check(true, "dashboard: kaart rendert");
+  await page.waitForSelector("text=Dashboard", { timeout: 15000 });
+  check(true, "dashboard: rendert (zonder kaart — KPI + bento)");
 
   // Geen page-errors (React-crashes e.d.)
   check(consoleErrors.length === 0, `geen pageerrors${consoleErrors.length ? `: ${consoleErrors.join(" | ")}` : ""}`);

@@ -841,7 +841,7 @@ export default function TrackingMap({
   drawPoints,
   showNames = true,
   showSpeed = true,
-  tileStyle = "osm",
+  tileStyle = "carto",
   zones = [],
   locations = [],
   routeLine = null,

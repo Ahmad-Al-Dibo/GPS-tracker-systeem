@@ -3,6 +3,7 @@
 // Login — GPS Manager light theme
 import { useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { ParallaxStarsBackground } from "@/components/parallax-stars";
 
 function LoginForm() {
   const router = useRouter();
@@ -100,7 +101,8 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <div className="login-shell flex min-h-screen items-center justify-center p-4">
+    <ParallaxStarsBackground speed={1}>
+      <div className="login-shell flex min-h-screen items-center justify-center p-4">
       <div className="w-full max-w-sm">
         <div className="mb-8 text-center">
           <span className="login-logo mx-auto flex h-14 w-14 items-center justify-center rounded-2xl text-white shadow-lg">
@@ -128,5 +130,6 @@ export default function LoginPage() {
         </p>
       </div>
     </div>
+    </ParallaxStarsBackground>
   );
 }

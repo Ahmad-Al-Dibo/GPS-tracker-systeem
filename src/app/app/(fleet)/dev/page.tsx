@@ -4,8 +4,9 @@
 // Databronnen: /api/dev/overview + /api/dev/logs (journalctl/nginx op de
 // Linux-server; in-app foutenring als fallback overal). Alleen-lezen hulpmiddel
 // voor beheer en debugging — geen wijzigende acties.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ErrorBanner, fieldClass, primaryButtonClass, thClass, tdClass } from "@/components/ui";
+import { createZipBlob, downloadBlob } from "@/lib/zip";
 
 type Metrics = {
   collectedAt: string;
@@ -54,20 +55,76 @@ function fmtUptime(s: number): string {
   return d > 0 ? `${d}d ${h}u ${m}m` : h > 0 ? `${h}u ${m}m` : `${m}m`;
 }
 
+/** Meters: glaspaneel + mono-waarde + gradient-balk (min. 3% zodat een
+ *  lage waarde een streepje blijft en geen cirkel/dot). */
 function Meter({ label, percent, detail }: { label: string; percent: number; detail: string }) {
-  const tone = percent >= 90 ? "bg-red-500" : percent >= 75 ? "bg-amber-500" : "bg-emerald-500";
+  const safe = Number.isFinite(percent) ? Math.max(0, Math.min(percent, 100)) : 0;
+  const tone =
+    safe >= 90
+      ? "from-red-500 to-orange-400"
+      : safe >= 75
+        ? "from-amber-500 to-orange-400"
+        : "from-emerald-500 to-emerald-400";
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-3">
-      <div className="text-xs text-slate-500">{label}</div>
-      <div className="mt-1 flex items-baseline gap-2">
-        <span className="text-xl font-semibold text-slate-800">{percent}%</span>
-        <span className="text-xs text-slate-400">{detail}</span>
+    <div className="glass-panel p-4">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[11px] uppercase tracking-wide text-slate-400">{label}</span>
+        <span className="font-mono text-xl font-bold text-slate-900">{Math.round(safe)}%</span>
       </div>
-      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
-        <div className={`h-full rounded-full ${tone}`} style={{ width: `${Math.min(percent, 100)}%` }} />
+      <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-zinc-800 ring-1 ring-inset ring-zinc-700/60">
+        <div
+          className={`h-full rounded-r-full bg-gradient-to-r ${tone} transition-[width] duration-500 ease-out`}
+          style={{ width: `${safe}%` }}
+        />
       </div>
+      <p className="mt-2 truncate text-xs text-slate-400" title={detail}>
+        {detail}
+      </p>
     </div>
   );
+}
+
+/** Gecombineerde foutenrij (nginx + app-log) voor filteren en tonen. */
+type ErrorRow = {
+  key: string;
+  at: string;
+  method: string;
+  path: string;
+  status: number | null;
+  statusLabel: string;
+  detail: string;
+  level: "error" | "warn" | null;
+};
+
+function toRows(d: {
+  nginx: { available: boolean; errors: ApiErrorLine[] };
+  app: { available: boolean; errors: AppErrorEntry[] };
+}): ErrorRow[] {
+  const nginx: ErrorRow[] = d.nginx.errors.map((e, i) => ({
+    key: `n${i}`,
+    at: e.at ?? "—",
+    method: e.method,
+    path: e.path,
+    status: e.status,
+    statusLabel: String(e.status),
+    detail: e.detail,
+    level: null,
+  }));
+  const app: ErrorRow[] = d.app.errors.map((e, i) => ({
+    key: `a${i}`,
+    at: e.at,
+    method: "—",
+    path: "app-log",
+    status: null,
+    statusLabel: e.level,
+    detail:
+      e.message +
+      (Object.keys(e.fields).length > 0
+        ? ` · ${JSON.stringify(e.fields).slice(0, 120)}`
+        : ""),
+    level: e.level,
+  }));
+  return [...nginx, ...app];
 }
 
 export default function DevPage() {
@@ -87,6 +144,13 @@ export default function DevPage() {
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [showApiErrors, setShowApiErrors] = useState(true);
+
+  // Filter-popup voor API-fouten (wijzigen werkt direct door op de tabel)
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [fSource, setFSource] = useState<"all" | "nginx" | "app">("all");
+  const [fMethod, setFMethod] = useState("all");
+  const [fStatus, setFStatus] = useState<"all" | "4xx" | "5xx">("all");
+  const [fQuery, setFQuery] = useState("");
 
   const loadMetrics = useCallback(async () => {
     try {
@@ -140,6 +204,105 @@ export default function DevPage() {
     };
   }, [autoRefresh, loadMetrics, loadErrors, loadLogs]);
 
+  // ── Gefilterde foutenrijen (actief zodra een filterwijziging binnenkomt) ──
+  const rows = useMemo(() => (errors ? toRows(errors) : []), [errors]);
+  const filteredRows = useMemo(() => {
+    const q = fQuery.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (fSource === "nginx" && r.level !== null) return false;
+      if (fSource === "app" && r.level === null) return false;
+      if (fMethod !== "all" && r.method !== fMethod) return false;
+      if (fStatus !== "all") {
+        if (r.status == null) return false; // app-log heeft geen HTTP-status
+        if (fStatus === "4xx" && (r.status < 400 || r.status >= 500)) return false;
+        if (fStatus === "5xx" && r.status < 500) return false;
+      }
+      if (q && !`${r.method} ${r.path} ${r.statusLabel} ${r.detail}`.toLowerCase().includes(q))
+        return false;
+      return true;
+    });
+  }, [rows, fSource, fMethod, fStatus, fQuery]);
+
+  const availableMethods = useMemo(
+    () => [...new Set(rows.map((r) => r.method))].sort(),
+    [rows]
+  );
+  const activeFilterCount =
+    (fSource !== "all" ? 1 : 0) +
+    (fMethod !== "all" ? 1 : 0) +
+    (fStatus !== "all" ? 1 : 0) +
+    (fQuery.trim() ? 1 : 0);
+
+  function clearFilters() {
+    setFSource("all");
+    setFMethod("all");
+    setFStatus("all");
+    setFQuery("");
+  }
+
+  /** Alles wat nu geladen is als ZIP downloaden. */
+  function downloadZip() {
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+    const files: { name: string; content: string }[] = [];
+
+    if (metrics) {
+      files.push({
+        name: "metrics.json",
+        content: JSON.stringify(metrics, null, 2),
+      });
+      files.push({
+        name: "services.txt",
+        content: Object.entries(metrics.services)
+          .map(([k, v]) => `${k}: ${v}`)
+          .join("\n"),
+      });
+    }
+    if (errors) {
+      files.push({
+        name: "api-errors.json",
+        content: JSON.stringify(errors, null, 2),
+      });
+      files.push({
+        name: "api-errors-filtered.csv",
+        content: [
+          "tijd;methode;pad;status;detail",
+          ...filteredRows.map(
+            (r) =>
+              `${r.at};${r.method};${r.path};${r.statusLabel};${r.detail.replace(/"/g, "'")}`
+          ),
+        ].join("\n"),
+      });
+    }
+    if (logs) {
+      files.push({
+        name: `serverlogs-${unit}.txt`,
+        content: logs.lines
+          .map((l) => `${l.at ?? ""}  [${l.source}/${l.level ?? "-"}] ${l.message}`)
+          .join("\n"),
+      });
+    }
+    files.push({
+      name: "README.txt",
+      content: [
+        "GPS Manager — Developer export",
+        `Gegenereerd: ${new Date().toISOString()}`,
+        `Server: ${metrics?.hostname ?? "onbekend"}`,
+        "",
+        "metrics.json          Servermetrics (CPU/geheugen/schijf/services)",
+        "services.txt          Dienstenlijst (plat)",
+        "api-errors.json       Ruwe API-fouten (nginx + app-log)",
+        "api-errors-filtered.csv  Gefilterde fouten zoals getoond op de pagina",
+        `serverlogs-${unit}.txt  Terminal-logs (bron: ${unit}, ${lineCount} regels)`,
+      ].join("\n"),
+    });
+
+    if (files.length === 0) {
+      setError("Nog niets geladen om te downloaden.");
+      return;
+    }
+    downloadBlob(createZipBlob(files), `gps-dev-export-${stamp}.zip`);
+  }
+
   if (forbidden) {
     return (
       <div className="p-6">
@@ -157,9 +320,8 @@ export default function DevPage() {
           <p className="text-xs text-slate-500">
             Servermetrics, API-fouten en terminal-logs — alleen-lezen.
           </p>
-          
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1.5 text-xs text-slate-500">
             <input
               type="checkbox"
@@ -178,6 +340,14 @@ export default function DevPage() {
             }}
           >
             Vernieuwen
+          </button>
+          <button
+            type="button"
+            onClick={downloadZip}
+            title="Metrics, fouten en logs als ZIP downloaden"
+            className="rounded-lg border border-zinc-700/60 bg-[#18181B] px-3 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:border-blue-500/60 hover:text-white"
+          >
+            ⬇ Download ZIP
           </button>
         </div>
       </div>
@@ -207,13 +377,15 @@ export default function DevPage() {
               percent={metrics.disk?.usagePercent ?? 0}
               detail={metrics.disk ? `${metrics.disk.usedGb} / ${metrics.disk.totalGb} GB` : "niet beschikbaar"}
             />
-            <div className="rounded-xl border border-slate-200 bg-white p-3">
-              <div className="text-xs text-slate-500">Server</div>
-              <div className="mt-1 text-sm font-medium text-slate-800">{metrics.hostname}</div>
+            <div className="glass-panel p-4">
+              <div className="text-[11px] uppercase tracking-wide text-slate-400">Server</div>
+              <div className="mt-1 font-mono text-sm font-medium text-slate-900">
+                {metrics.hostname}
+              </div>
               <div className="text-xs text-slate-400">
                 {metrics.platform} · Node {metrics.nodeVersion}
               </div>
-              <div className="mt-1 text-xs text-slate-500">
+              <div className="mt-1 font-mono text-xs text-slate-500">
                 Uptime {fmtUptime(metrics.uptimeS)} · proces {metrics.memory.processRssMb} MB
               </div>
             </div>
@@ -225,17 +397,17 @@ export default function DevPage() {
                 key={name}
                 className={`rounded-full px-2.5 py-1 text-xs ${
                   status === "active"
-                    ? "bg-emerald-100 text-emerald-700"
+                    ? "bg-emerald-500/12 text-emerald-500"
                     : status.startsWith("n.v.t")
-                      ? "bg-slate-100 text-slate-500"
-                      : "bg-red-100 text-red-700"
+                      ? "bg-slate-500/15 text-slate-400"
+                      : "bg-red-500/12 text-red-400"
                 }`}
               >
                 {name}: {status}
               </span>
             ))}
             {metrics.gpsTcp && (
-              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600">
+              <span className="rounded-full bg-slate-500/15 px-2.5 py-1 text-xs text-slate-400">
                 gps-tcp: {metrics.gpsTcp.status}
                 {typeof metrics.gpsTcp.openConnections === "number" &&
                   ` · ${metrics.gpsTcp.openConnections} verbinding(en)`}
@@ -247,68 +419,177 @@ export default function DevPage() {
         </section>
       )}
 
-      {/* ── API-fouten ── */}
+      {/* ── API-fouten (met filter-popup) ── */}
       <section aria-label="API-fouten" className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-slate-700">API-fouten (status ≥ 400)</h2>
-          <button className="text-sm border border-slate-300 bg-white hover:bg-slate-100 px-2.5 py-1 text-slate-600" onClick={() => {
-            setShowApiErrors(!showApiErrors);
-            if (!showApiErrors) {
-              void loadErrors();
-            } else {
-              setErrors(null);
-            }
-          }}>
-            Toggel {">"} 
-          </button>
-        </div>
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr>
-                <th className={thClass}>Tijd</th>
-                <th className={thClass}>Methode</th>
-                <th className={thClass}>Pad</th>
-                <th className={thClass}>Status</th>
-                <th className={thClass}>Details</th>
-              </tr>
-            </thead>
-            <tbody>
-              {errors?.nginx.errors.map((e, i) => (
-                <tr key={`n${i}`}>
-                  <td className={tdClass}>{e.at ?? "—"}</td>
-                  <td className={tdClass}>{e.method}</td>
-                  <td className={`${tdClass} font-mono`}>{e.path}</td>
-                  <td className={`${tdClass} text-red-600`}>{e.status}</td>
-                  <td className={tdClass}>{e.detail}</td>
-                </tr>
-              ))}
-              {errors?.app.errors.map((e, i) => (
-                <tr key={`a${i}`}>
-                  <td className={tdClass}>{e.at}</td>
-                  <td className={tdClass}>—</td>
-                  <td className={`${tdClass} font-mono`}>app-log</td>
-                  <td className={`${tdClass} ${e.level === "error" ? "text-red-600" : "text-amber-600"}`}>
-                    {e.level}
-                  </td>
-                  <td className={tdClass}>
-                    {e.message}
-                    {Object.keys(e.fields).length > 0 && (
-                      <span className="text-slate-400"> · {JSON.stringify(e.fields).slice(0, 120)}</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {errors && errors.nginx.errors.length === 0 && errors.app.errors.length === 0 && (
-                <tr>
-                  <td className={`${tdClass} text-slate-400`} colSpan={5}>
-                    Geen fouten gevonden.
-                  </td>
-                </tr>
+          <h2 className="text-sm font-semibold text-slate-700">
+            API-fouten (status ≥ 400)
+            {showApiErrors && (
+              <span className="ml-2 font-mono text-[11px] font-normal text-slate-400">
+                {filteredRows.length}/{rows.length}
+              </span>
+            )}
+          </h2>
+          <div className="flex items-center gap-2">
+            {/* Filter-popup */}
+            <div className="relative">
+              <button
+                type="button"
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  activeFilterCount > 0
+                    ? "border-blue-500/60 bg-blue-500/10 text-blue-400"
+                    : "border-zinc-700/60 bg-[#18181B] text-zinc-300 hover:text-white"
+                }`}
+                aria-expanded={filterOpen}
+                onClick={() => setFilterOpen((o) => !o)}
+              >
+                ⚙ Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+              </button>
+              {filterOpen && (
+                <div className="absolute right-0 top-full z-30 mt-1 w-72 rounded-xl border border-zinc-700/60 bg-[#18181B] p-3 shadow-2xl shadow-black/50">
+                  <div className="mb-2 flex items-center justify-between">
+                    <p className="text-xs font-semibold text-zinc-100">Filters</p>
+                    <button
+                      type="button"
+                      className="text-[11px] text-blue-400 hover:underline"
+                      onClick={clearFilters}
+                    >
+                      Wis alles
+                    </button>
+                  </div>
+                  <label className="mb-2 block">
+                    <span className="mb-1 block text-[10px] uppercase tracking-wide text-zinc-500">
+                      Bron
+                    </span>
+                    <select
+                      className={`${fieldClass} w-full`}
+                      value={fSource}
+                      onChange={(e) => setFSource(e.target.value as "all" | "nginx" | "app")}
+                    >
+                      <option value="all">Alle bronnen</option>
+                      <option value="nginx">Nginx (HTTP)</option>
+                      <option value="app">App-log</option>
+                    </select>
+                  </label>
+                  <label className="mb-2 block">
+                    <span className="mb-1 block text-[10px] uppercase tracking-wide text-zinc-500">
+                      Methode
+                    </span>
+                    <select
+                      className={`${fieldClass} w-full`}
+                      value={fMethod}
+                      onChange={(e) => setFMethod(e.target.value)}
+                    >
+                      <option value="all">Alle methoden</option>
+                      {availableMethods.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="mb-2 block">
+                    <span className="mb-1 block text-[10px] uppercase tracking-wide text-zinc-500">
+                      Status
+                    </span>
+                    <select
+                      className={`${fieldClass} w-full`}
+                      value={fStatus}
+                      onChange={(e) => setFStatus(e.target.value as "all" | "4xx" | "5xx")}
+                    >
+                      <option value="all">Alle statussen</option>
+                      <option value="4xx">4xx (client)</option>
+                      <option value="5xx">5xx (server)</option>
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[10px] uppercase tracking-wide text-zinc-500">
+                      Zoeken
+                    </span>
+                    <input
+                      type="text"
+                      className={`${fieldClass} w-full`}
+                      placeholder="Pad, detail, tijd…"
+                      value={fQuery}
+                      onChange={(e) => setFQuery(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="mt-3 w-full rounded-lg bg-blue-600 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                    onClick={() => setFilterOpen(false)}
+                  >
+                    Klaar
+                  </button>
+                </div>
               )}
-            </tbody>
-          </table>
+            </div>
+            <button
+              type="button"
+              className="rounded-lg border border-zinc-700/60 bg-[#18181B] px-3 py-1.5 text-xs text-zinc-300 transition-colors hover:text-white"
+              onClick={() => {
+                setShowApiErrors(!showApiErrors);
+                if (!showApiErrors) {
+                  void loadErrors();
+                } else {
+                  setErrors(null);
+                }
+              }}
+            >
+              {showApiErrors ? "Verberg" : "Toon"}
+            </button>
+          </div>
         </div>
+        {showApiErrors && (
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr>
+                  <th className={thClass}>Tijd</th>
+                  <th className={thClass}>Methode</th>
+                  <th className={thClass}>Pad</th>
+                  <th className={thClass}>Status</th>
+                  <th className={thClass}>Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredRows.map((r) => (
+                  <tr key={r.key}>
+                    <td className={tdClass}>{r.at}</td>
+                    <td className={tdClass}>{r.method}</td>
+                    <td className={`${tdClass} font-mono`}>{r.path}</td>
+                    <td
+                      className={`${tdClass} ${
+                        r.level === "warn"
+                          ? "text-amber-600"
+                          : r.status != null && r.status < 500
+                            ? "text-orange-600"
+                            : "text-red-600"
+                      }`}
+                    >
+                      {r.statusLabel}
+                    </td>
+                    <td className={tdClass}>{r.detail}</td>
+                  </tr>
+                ))}
+                {rows.length > 0 && filteredRows.length === 0 && (
+                  <tr>
+                    <td className={`${tdClass} text-slate-400`} colSpan={5}>
+                      Geen fouten die aan de filters voldoen.
+                    </td>
+                  </tr>
+                )}
+                {rows.length === 0 && (
+                  <tr>
+                    <td className={`${tdClass} text-slate-400`} colSpan={5}>
+                      Geen fouten gevonden.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
         {errors && !errors.nginx.available && (
           <p className="text-xs text-slate-400">
             Nginx access-log niet beschikbaar ({errors.nginx.reason}) — alleen de in-app foutenring
