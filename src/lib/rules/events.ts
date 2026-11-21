@@ -173,7 +173,7 @@ export async function addPostEventPoints(
 async function createNotifications(
   eventId: string,
   source: IngestSource,
-  rule: { name: string; severity: string },
+  rule: { name: string; severity: string; notificationMessage?: string | null },
   measuredValue?: number,
   threshold?: number
 ) {
@@ -192,11 +192,17 @@ async function createNotifications(
   const valueStr =
     measuredValue != null ? ` (${Math.round(measuredValue)}${threshold != null ? ` > ${Math.round(threshold)}` : ""})` : "";
 
+  // Eigen meldingstekst van de regel (placeholder {vehicle}) of standaard
+  const vehicleName = source.displayName ?? source.name;
+  const body = rule.notificationMessage
+    ? rule.notificationMessage.replace(/\{vehicle\}/g, vehicleName)
+    : `Voertuig ${vehicleName} heeft regel "${rule.name}" overtreden.`;
+
   await prisma.notification.createMany({
     data: recipients.map((r) => ({
       userId: r.id,
-      title: `${rule.name}: ${source.displayName ?? source.name}${valueStr}`,
-      body: `Voertuig ${source.displayName ?? source.name} heeft regel "${rule.name}" overtreden.`,
+      title: `${rule.name}: ${vehicleName}${valueStr}`,
+      body,
       severity: rule.severity as "info" | "warning" | "critical",
       eventId,
       channel: "in_app" as const,

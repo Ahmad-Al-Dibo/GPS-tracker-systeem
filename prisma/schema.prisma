@@ -547,6 +547,8 @@ model Rule {
 
   /// Notificatie
   notifyInApp Boolean @default(true) @map("notify_in_app")
+  /// Eigen meldingstekst (leeg = standaardbericht); placeholder {vehicle}
+  notificationMessage String? @map("notification_message")
 
   /// Acties
   createEvent Boolean @default(true) @map("create_event")

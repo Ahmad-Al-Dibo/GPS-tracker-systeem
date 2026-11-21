@@ -34,6 +34,7 @@ const ruleCreateSchema = z.object({
   postEventPoints: z.number().int().min(0).max(50).default(5),
   retentionDays: z.number().int().min(1).max(365).default(30),
   notifyInApp: z.boolean().default(true),
+  notificationMessage: z.string().trim().max(300).nullable().optional(),
   createEvent: z.boolean().default(true),
   createTask: z.boolean().default(false),
   taskTitle: z.string().trim().max(200).nullable().optional(),

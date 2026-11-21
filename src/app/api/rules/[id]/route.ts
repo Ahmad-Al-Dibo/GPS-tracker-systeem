@@ -23,7 +23,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     "thresholdValue", "thresholdMin", "thresholdMax", "durationSec", "consecutive",
     "timezone", "weekdays", "timeFrom", "timeTo", "geofenceId",
     "preEventPoints", "postEventPoints", "retentionDays",
-    "notifyInApp", "createEvent", "createTask", "taskTitle",
+    "notifyInApp", "notificationMessage", "createEvent", "createTask", "taskTitle",
   ] as const;
   for (const key of allowed) {
     if (key in body) data[key] = body[key];

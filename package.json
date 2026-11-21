@@ -18,6 +18,7 @@
     "test:jobs": "tsx scripts/test-jobs.mts",
     "test:locations": "tsx scripts/test-locations.mts",
     "test:map": "tsx scripts/test-map-smoke.mts",
+    "test:rules": "tsx scripts/test-rules.mts",
     "test:trackers": "tsx scripts/test-trackers.mts",
     "test:trackers-ui": "tsx scripts/test-trackers-ui.mts"
   },

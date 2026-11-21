@@ -3,7 +3,7 @@
 // GPS Manager — sidebar (desktop) + bottom-nav (mobiel)
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 
 type NavItem = { href: string; label: string; icon: string };
 
@@ -68,7 +68,8 @@ function NavFooterLinks({
 }
 
 /** Notificatie-bel met ongelezen-teller + dropdown (Phase 4b).
- *  Pollt /api/notifications elke 30 s; markeert alles als gelezen. */
+ *  Pollt /api/notifications elke 10 s; speelt bij nieuwe notificaties een
+ *  geluidje (dempen via 🔇 in de dropdown); markeert alles als gelezen. */
 type Notif = {
   id: string;
   title?: string | null;
@@ -77,10 +78,59 @@ type Notif = {
   createdAt: string;
 };
 
+// ─── Notificatiegeluid ───
+// WebAudio-tweetonig signaal (geen audiobestand nodig). Autoplay-beleid: de
+// AudioContext wordt op de eerste gebruikersinteractie geunlockt.
+let notifAudioCtx: AudioContext | null = null;
+
+function primeNotificationAudio() {
+  try {
+    if (!notifAudioCtx) notifAudioCtx = new AudioContext();
+    if (notifAudioCtx.state === "suspended") void notifAudioCtx.resume();
+  } catch {
+    // audio niet beschikbaar — geluid is best-effort
+  }
+}
+
+async function playNotificationBeep() {
+  try {
+    if (!notifAudioCtx) notifAudioCtx = new AudioContext();
+    if (notifAudioCtx.state === "suspended") await notifAudioCtx.resume();
+    const ctx = notifAudioCtx;
+    if (!ctx || ctx.state !== "running") return;
+    const now = ctx.currentTime;
+    const notes: [number, number, number][] = [
+      [880, 0, 0.16],
+      [1320, 0.18, 0.3],
+    ];
+    for (const [freq, start, dur] of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + start);
+      gain.gain.setValueAtTime(0.0001, now + start);
+      gain.gain.exponentialRampToValueAtTime(0.25, now + start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + start);
+      osc.stop(now + start + dur + 0.05);
+    }
+  } catch {
+    // best-effort: nooit een crash door geluid
+  }
+}
+
 function NotificationBell() {
   const [unread, setUnread] = useState(0);
   const [items, setItems] = useState<Notif[]>([]);
   const [open, setOpen] = useState(false);
+  const [muted, setMuted] = useState(
+    () =>
+      typeof localStorage !== "undefined" &&
+      localStorage.getItem("gps-notif-mute") === "1"
+  );
+  const seenIdsRef = useRef<Set<string> | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -88,7 +138,21 @@ function NotificationBell() {
       if (res.ok) {
         const d = (await res.json()) as { unreadCount: number; notifications: Notif[] };
         setUnread(d.unreadCount);
-        setItems(d.notifications ?? []);
+        const list = d.notifications ?? [];
+        setItems(list);
+
+        // Nieuwe notificatie(s) → geluid (niet bij eerste lading, niet gedempt)
+        const seen = seenIdsRef.current;
+        const fresh = seen === null ? [] : list.filter((n) => !seen.has(n.id));
+        const isMuted =
+          typeof localStorage !== "undefined" &&
+          localStorage.getItem("gps-notif-mute") === "1";
+        if (fresh.length > 0 && !isMuted) {
+          for (let i = 0; i < Math.min(fresh.length, 3); i++) void playNotificationBeep();
+        }
+        const next = new Set(seen ?? []);
+        for (const n of list) next.add(n.id);
+        seenIdsRef.current = next;
       }
     } catch {
       // tijdelijke fout: teller blijft op laatst bekende waarde
@@ -97,9 +161,20 @@ function NotificationBell() {
 
   useEffect(() => {
     void refresh();
-    const t = setInterval(() => void refresh(), 30_000);
+    const t = setInterval(() => void refresh(), 10_000);
     return () => clearInterval(t);
   }, [refresh]);
+
+  // Audio unlock op eerste interactie (autoplay-beleid browsers)
+  useEffect(() => {
+    const unlock = () => primeNotificationAudio();
+    document.addEventListener("pointerdown", unlock, { once: true });
+    document.addEventListener("keydown", unlock, { once: true });
+    return () => {
+      document.removeEventListener("pointerdown", unlock);
+      document.removeEventListener("keydown", unlock);
+    };
+  }, []);
 
   return (
     <div className="relative">
@@ -120,22 +195,42 @@ function NotificationBell() {
         <div className="absolute right-0 top-full z-50 mt-1 w-72 rounded-xl border border-slate-200 bg-white shadow-lg">
           <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
             <p className="text-xs font-semibold text-slate-600">Notificaties</p>
-            {unread > 0 && (
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                className="text-[11px] text-blue-600 hover:underline"
-                onClick={async () => {
-                  await fetch("/api/notifications", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ all: true }),
-                  }).catch(() => {});
-                  void refresh();
+                title={muted ? "Geluid aanzetten" : "Geluid uitzetten"}
+                aria-label={muted ? "Notificatiegeluid aanzetten" : "Notificatiegeluid uitzetten"}
+                onClick={() => {
+                  const next = !muted;
+                  setMuted(next);
+                  try {
+                    localStorage.setItem("gps-notif-mute", next ? "1" : "0");
+                  } catch {
+                    // opslag niet beschikbaar — knop werkt in deze sessie wel
+                  }
+                  if (!next) primeNotificationAudio();
                 }}
+                className="text-sm leading-none"
               >
-                Alles als gelezen
+                {muted ? "🔇" : "🔊"}
               </button>
-            )}
+              {unread > 0 && (
+                <button
+                  type="button"
+                  className="text-[11px] text-blue-600 hover:underline"
+                  onClick={async () => {
+                    await fetch("/api/notifications", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ all: true }),
+                    }).catch(() => {});
+                    void refresh();
+                  }}
+                >
+                  Alles als gelezen
+                </button>
+              )}
+            </div>
           </div>
           <ul className="max-h-72 overflow-y-auto">
             {items.length === 0 ? (

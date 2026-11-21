@@ -74,8 +74,6 @@ export function matchesSchedule(rule: Rule, date: Date, timezone: string): boole
   if (!rule.weekdays.includes(dayOfWeek)) return false;
 
   // Tijdvenster controleren
-  if (!rule.timeFrom || !rule.timeTo) return true;
-
   const timeFormatter = new Intl.DateTimeFormat("en-GB", {
     timeZone: timezone,
     hour: "2-digit",
@@ -86,11 +84,17 @@ export function matchesSchedule(rule: Rule, date: Date, timezone: string): boole
   const from = rule.timeFrom;
   const to = rule.timeTo;
 
-  // Overnight venster (bijv. 22:00–06:00)
-  if (from > to) {
-    return currentTime >= from || currentTime < to;
+  // Geen tijdsvenster: alleen de geselecteerde dagen tellen
+  if (from === null && to === null) return true;
+  if (from !== null && to !== null) {
+    // Overnight venster (bijv. 22:00–06:00)
+    if (from > to) return currentTime >= from || currentTime < to;
+    return currentTime >= from && currentTime < to;
   }
-  return currentTime >= from && currentTime < to;
+  // Alleen startuur: actief vanaf dat uur tot einde dag (op geselecteerde dagen)
+  if (from !== null) return currentTime >= from;
+  // Alleen einduur: actief tot dat uur
+  return currentTime < (to ?? "24:00");
 }
 
 /** Controleert of een punt binnen een geofence-polygon valt (ray casting). */
