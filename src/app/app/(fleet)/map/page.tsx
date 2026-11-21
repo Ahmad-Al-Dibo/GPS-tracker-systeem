@@ -25,6 +25,9 @@ export default function LiveMapPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [followId, setFollowId] = useState<string | null>(null);
   const [trail, setTrail] = useState<[number, number][] | null>(null);
+  // Voertuigenlijst als menu op kleine schermen (☰-knop in de header);
+  // op lg+ staat de lijst altijd als vaste kolom links.
+  const [listOpen, setListOpen] = useState(false);
 
   // Gedeelde polling-hooks (voertuigen 5s, lagen 30s — zelfde cadans als voorheen)
   const { sources, error: sourcesError } = useIngestSources(5000);
@@ -180,6 +183,9 @@ export default function LiveMapPage() {
   // onTrail hieronder; hier alleen de selectie zelf.
   const selectSource = useCallback((id: string) => {
     setSelectedId(id);
+    // Kleine schermen: lijst sluiten na selectie zodat de kaart met het
+    // geselecteerde voertuig meteen zichtbaar is.
+    setListOpen(false);
   }, []);
 
   const mapVehicles = useMemo(() => toMapVehicles(sources), [sources]);
@@ -205,6 +211,21 @@ export default function LiveMapPage() {
           )}
         </div>
         <div className="flex flex-row flex-wrap items-center gap-2">
+          {/* Menu-lijst (alleen < lg): opent/sluit de voertuigenlijst */}
+          <button
+            type="button"
+            aria-expanded={listOpen}
+            aria-label={listOpen ? "Voertuigenlijst sluiten" : "Voertuigenlijst openen"}
+            onClick={() => setListOpen((o) => !o)}
+            className="flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-white px-4 py-2.5 text-sm font-semibold text-blue-700 shadow-sm transition hover:bg-blue-50 lg:hidden"
+          >
+            <span aria-hidden="true" className="flex flex-col gap-[3px]">
+              <span className="block h-0.5 w-4 rounded-full bg-blue-700" />
+              <span className="block h-0.5 w-4 rounded-full bg-blue-700" />
+              <span className="block h-0.5 w-4 rounded-full bg-blue-700" />
+            </span>
+            {listOpen ? "Sluiten" : "Voertuigen"}
+          </button>
           <button
             onClick={() => (sharing ? stopShare() : void startShare())}
             className={`flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-sm font-semibold shadow-sm transition sm:flex-none ${
@@ -221,10 +242,36 @@ export default function LiveMapPage() {
         </div>
       </div>
 
-      {/* Mobiel: kaart eerst (vaste hoogte), lijst eronder. Desktop: lijst links, kaart rechts. */}
+      {/* Mobiel: kaart eerst (vaste hoogte), lijst als ☰-drawer. Desktop: lijst links, kaart rechts. */}
+      {listOpen && (
+        <div
+          className="fixed inset-0 z-[105] bg-black/50 lg:hidden"
+          onClick={() => setListOpen(false)}
+          aria-hidden="true"
+        />
+      )}
       <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[320px_1fr]">
-        {/* Voertuigenlijst — licht thema, begrensde hoogte op mobiel */}
-        <aside className="max-h-[38vh] overflow-y-auto border-b border-slate-200 bg-white p-3 order-2 lg:order-1 lg:max-h-none lg:border-b-0 lg:border-r">
+        {/* Voertuigenlijst — vast kolom op lg+; drawer op kleinere schermen */}
+        <aside
+          className={`order-2 overflow-y-auto border-slate-200 bg-white p-3 lg:order-1 lg:block lg:max-h-none lg:border-b-0 lg:border-r ${
+            listOpen
+              ? "fixed inset-y-0 left-0 z-[110] block w-[86vw] max-w-[340px] border-r shadow-2xl lg:static lg:z-auto lg:w-auto lg:max-w-none lg:shadow-none"
+              : "hidden max-h-[38vh] border-b"
+          }`}
+        >
+          <div className="mb-2 flex items-center justify-between lg:hidden">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Voertuigen
+            </p>
+            <button
+              type="button"
+              aria-label="Lijst sluiten"
+              onClick={() => setListOpen(false)}
+              className="rounded-lg border border-slate-200 px-2.5 py-1 text-sm text-slate-600 hover:bg-slate-50"
+            >
+              ✕
+            </button>
+          </div>
           <ul className="flex flex-col gap-2">
             {sources.map((s) => (
               <li

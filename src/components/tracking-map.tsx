@@ -129,10 +129,8 @@ function vehicleIcon(
   showNames: boolean,
   showSpeed: boolean,
   speedKmh: number | null,
-  heading: number | null,
-  status: string
+  heading: number | null
 ): L.DivIcon {
-  const border = selected ? "#38bdf8" : moving ? "#4ade80" : "#94a3b8";
   const bodyColor = selected ? "#38bdf8" : moving ? "#4ade80" : "#64748b";
   const size = selected ? 48 : 40;
   let labelText = "";
@@ -144,12 +142,12 @@ function vehicleIcon(
     ? `<div class="va-label">${escapeHtml(labelText)}</div>`
     : "";
   const rotate = heading != null ? Math.min(Math.max(Math.round(heading), 0), 359) : 0;
-  // Kritieke status (offline) → pulserende ring rond de marker (design-spec)
-  const pulseClass = status === "offline" ? " status-pulse" : "";
+  // Transparante pin: alleen auto + naam (geen cirkel/achtergrond). Alleen het
+  // chassis roteert met de heading — het label blijft altijd recht leesbaar.
   return L.divIcon({
     className: "va-marker",
-    html: `<div class="va-pin${pulseClass}" style="--va-border:${border};width:${size}px;height:${size}px;transform:rotate(${rotate}deg);transition:transform .35s ease">
-        <div style="display:flex;align-items:center;justify-content:center;color:${bodyColor};filter:drop-shadow(0 2px 2px rgba(0,0,0,.45))">${vehicleIconSvg(bodyColor, moving)}</div>
+    html: `<div class="va-pin${selected ? " selected" : ""}" style="width:${size}px">
+        <div class="va-car" style="transform:rotate(${rotate}deg)">${vehicleIconSvg(bodyColor, moving)}</div>
         ${labelHtml}
       </div>`,
     iconSize: [size, size + 22],
@@ -211,13 +209,12 @@ function cachedVehicleIcon(
   showNames: boolean,
   showSpeed: boolean,
   speedKmh: number | null,
-  heading: number | null,
-  status: string
+  heading: number | null
 ): L.DivIcon {
-  const key = [label, moving, selected, showNames, showSpeed, speedKmh, heading ?? -1, status].join("\u0000");
+  const key = [label, moving, selected, showNames, showSpeed, speedKmh, heading ?? -1].join("\u0000");
   const hit = vehicleIconCache.get(key);
   if (hit) return hit;
-  const icon = vehicleIcon(label, moving, selected, showNames, showSpeed, speedKmh, heading, status);
+  const icon = vehicleIcon(label, moving, selected, showNames, showSpeed, speedKmh, heading);
   if (vehicleIconCache.size > 400) vehicleIconCache.clear();
   vehicleIconCache.set(key, icon);
   return icon;
@@ -841,7 +838,7 @@ export default function TrackingMap({
   drawPoints,
   showNames = true,
   showSpeed = true,
-  tileStyle = "carto",
+  tileStyle = "osm",
   zones = [],
   locations = [],
   routeLine = null,
@@ -1065,8 +1062,7 @@ export default function TrackingMap({
               showNames,
               showSpeed,
               v.speedKmh,
-              v.heading ?? null,
-              v.status
+              v.heading ?? null
             )}
             eventHandlers={{
               click: (e) => {
