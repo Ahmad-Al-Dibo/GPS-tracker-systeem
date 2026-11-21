@@ -9,7 +9,11 @@ const taskCreateSchema = z.object({
   title: z.string().trim().min(1).max(200),
   description: z.string().trim().max(1000).nullable().optional(),
   priority: z.enum(["low", "medium", "high", "urgent"]).default("medium"),
-  dueDate: z.string().datetime({ offset: true }).nullable().optional(),
+  // Datum-only ("2026-11-22" uit het date-veld) én volle ISO-datetime
+  dueDate: z
+    .union([z.string().datetime({ offset: true }), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)])
+    .nullable()
+    .optional(),
   vehicleId: z.string().uuid().nullable().optional(),
   eventId: z.string().uuid().nullable().optional(),
   assigneeId: z.string().uuid().nullable().optional(),
