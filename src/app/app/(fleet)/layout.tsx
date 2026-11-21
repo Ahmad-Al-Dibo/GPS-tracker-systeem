@@ -4,6 +4,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useCallback, useRef } from "react";
+import ToastHost from "@/components/toast-stack";
 
 type NavItem = { href: string; label: string; icon: string };
 
@@ -427,8 +428,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="app-shell flex min-h-screen" data-role={viewRole}>
+      <ToastHost />
       {/* Sidebar desktop */}
-      <aside className="app-sidebar fixed inset-y-0 left-0 z-[100] hidden w-[220px] flex-col lg:flex">
+      <aside className="app-sidebar fixed inset-y-0 left-0 z-[100] hidden w-[280px] flex-col lg:flex">
         <div className="app-brand flex items-center gap-3 px-4 py-5">
           <span className="app-brand-mark" aria-hidden="true">
             <svg viewBox="0 0 36 36" fill="none">
@@ -549,7 +551,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main content */}
-      <div className="flex min-w-0 flex-1 flex-col pb-16 lg:pb-0 lg:pl-[220px]">
+      <div className="flex min-w-0 flex-1 flex-col pb-16 lg:pb-0 lg:pl-[280px]">
         <main className="app-main flex min-h-0 flex-1 flex-col">
           <header className="app-topbar hidden items-center justify-between gap-4 px-6 lg:flex">
             {/* Links: zoekveld + rol-wisselaar (design-spec) */}
