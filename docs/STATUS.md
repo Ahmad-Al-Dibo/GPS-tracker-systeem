@@ -1,6 +1,6 @@
 # Projectstatus — taken & roadmap
 
-**Laatst bijgewerkt:** 2026-11-20 (Phase 6-documentatiecontrole)
+**Laarste bijgewerkt:** 2026-11-21 (kaart/geofences-features: geofences-pagina → TrackingMap + auto-icon-rotatie + map-fix; geofence-meldingen; menu-uitbreiding)
 **Dit bestand is de enige bron van waarheid** voor wat gedaan/lopend/gepland/
 geannuleerd is. Individuele documenten kunnen verouderde claims bevatten; bij
 tegenstrijdigheid wint dit bestand.
@@ -45,6 +45,7 @@ Statussen: **DONE** (geverifieerd in code/productie) · **ACTIVE** (lopend) ·
 | 14 | 2FA, volledige CSP, CI-pipeline | **PLANNED** | bewust uitgesteld (RP003) |
 | 15 | Test-herstel: `test-trackers.mts` (oud IngestSource-model) + `test-trackers-ui.mts` (selectors) | **ACTIVE** | test-drift, geen productiebug |
 | 16 | RP002 financieel rapport (Word, eindtabel 10–80 apparaten) | **BLOCKED** | wacht op 3 aankoopbedragen van de klant |
+| 17 | Kaart/geofences-UX: geofences-pagina → TrackingMap (zoekveld, knoppen, fullscreen, zoom); auto-icoon met GPS-heading-rotatie (FMC920 `lastHeading`); MapSizeGuard (map laadt soms niet); geofence-meldingen met eigen meldingstekst (betreden/verlaten, SMS vrij); menu-uitbreiding (Kaart, Geofences, Regels, Locaties, Taken, Alerts, Rapportages); `/app/history`-pagina verwijderd (functionaliteit zit in HistoryPanel op de kaart) | **DONE** | 2026-11-21; commits `22f9563`; deploy 10 op VPS, productie-verifieerd (kaart 200, geofences-API werkend) |
 
 ## DONE — voltooide fase-plannen (verplaatst naar `planning/finished/`)
 
