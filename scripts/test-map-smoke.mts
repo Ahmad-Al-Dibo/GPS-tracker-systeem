@@ -30,6 +30,41 @@ async function main() {
   const consoleErrors: string[] = [];
   page.on("pageerror", (e) => consoleErrors.push(String(e)));
 
+  // Testvoertuig + GPS-punt zaaien (API) zodat de geschiedenischecks echte data
+  // hebben. LET OP: dit gebeurt VÓÓR de UI-login — het single-session-beleid
+  // zou een aparte API-login de browsersessie ontnemen.
+  const seedName = `map-smoke-${Date.now()}`;
+  let seedVehicleId = "";
+  try {
+    const api = process.env.BASE_URL ?? "http://localhost:3000";
+    const email = process.env.ADMIN_EMAIL ?? "admin@gps.local";
+    const pass = process.env.ADMIN_PASSWORD ?? "Admin123!";
+    const login = await fetch(`${api}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identifier: email, password: pass }),
+    });
+    const cookie = login.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+    const H = { Cookie: cookie, "Content-Type": "application/json" };
+    const veh = await (await fetch(`${api}/api/vehicles`, {
+      method: "POST",
+      headers: H,
+      body: JSON.stringify({ name: seedName, licensePlate: "SMK-01" }),
+    })).json();
+    seedVehicleId = veh.id ?? "";
+    const keyRes = await (await fetch(`${api}/api/keys`, {
+      method: "POST", headers: H, body: JSON.stringify({ label: `map-smoke-key-${Date.now()}` }),
+    })).json();
+    const apiKey = keyRes.key ?? keyRes.raw ?? keyRes.apiKey;
+    await fetch(`${api}/api/ingest`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+      body: JSON.stringify({ name: seedName, latitude: 52.21, longitude: 6.9, speedMps: 8, sampledAt: new Date().toISOString() }),
+    });
+  } catch {
+    // seed mislukt: geschiedenischecks melden dit als FAIL
+  }
+
   // Login
   await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 30000 });
   await page.fill('input[autocomplete="username"]', "admin");
@@ -65,6 +100,19 @@ async function main() {
   const zoomBox = await zoom.boundingBox();
   if (zoomBox && locBox) {
     check(!overlaps(zoomBox, locBox), "map: zoom-control overlapt locate-knop niet");
+  }
+
+  // Geschiedenispaneel (uitgebreide details) verschijnt bij voertuigselectie.
+  // Het zaaien hierboven garandeert een voertuig met positie; selecteer dat.
+  const seededRow = page.locator("aside li").filter({ hasText: seedName }).first();
+  if ((await seededRow.count()) > 0) {
+    await seededRow.click();
+    await page.waitForTimeout(800);
+    check((await page.locator("text=Geschiedenis").count()) > 0, "map: geschiedenispaneel verschijnt bij selectie");
+    check((await page.locator("text=Laatste uur").count()) > 0, "map: tijdfilters aanwezig");
+    check((await page.locator("text=Weergave opslaan").count()) > 0, "map: opslaan-knop aanwezig");
+  } else {
+    check(false, "map: gezaaid voertuig zichtbaar in lijst");
   }
 
   // Zoekbalk werkt (typ → resultaten of nette fout)
@@ -138,6 +186,25 @@ async function main() {
 
   // Geen page-errors (React-crashes e.d.)
   check(consoleErrors.length === 0, `geen pageerrors${consoleErrors.length ? `: ${consoleErrors.join(" | ")}` : ""}`);
+
+  // Zaaisel opruimen (testvoertuig definitief verwijderen)
+  try {
+    if (seedVehicleId) {
+      const api = process.env.BASE_URL ?? "http://localhost:3000";
+      const email = process.env.ADMIN_EMAIL ?? "admin@gps.local";
+      const pass = process.env.ADMIN_PASSWORD ?? "Admin123!";
+      const login = await fetch(`${api}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier: email, password: pass }),
+      });
+      const cookie = login.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+      await fetch(`${api}/api/vehicles/${seedVehicleId}`, { method: "DELETE", headers: { Cookie: cookie } });
+      await fetch(`${api}/api/vehicles/${seedVehicleId}?permanent=true&confirm=true`, { method: "DELETE", headers: { Cookie: cookie } }).catch(() => {});
+    }
+  } catch {
+    // opruimen is nice-to-have
+  }
 
   await browser.close();
   console.log(failures === 0 ? "\nALLE MAP-SMOKES GESLAAGD" : `\n${failures} MISLUKT`);

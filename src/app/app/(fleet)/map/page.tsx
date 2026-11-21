@@ -8,6 +8,7 @@ import MapFilterControl from "@/components/map-filters";
 import { useMapFilters, applyLocationFilters } from "@/lib/map-filters";
 import { toMapVehicles } from "@/lib/map-data";
 import { useIngestSources, useMapLayers } from "@/lib/use-map-data";
+import { HistoryPanel } from "@/components/history-panel";
 import type { SelectionMarker } from "@/components/tracking-map";
 
 const TrackingMap = dynamic(() => import("@/components/tracking-map"), {
@@ -175,41 +176,17 @@ export default function LiveMapPage() {
     [router]
   );
 
-  // Sequence-guard: een trage trail-request van een vorig voertuig mag de
-  // trail van de huidige selectie niet overschrijven (of bij fout blijven
-  // staan als verkeerde lijn onder een nieuwe selectie).
-  const trailSeqRef = useRef(0);
-  const selectSource = useCallback(
-    async (id: string) => {
-      setSelectedId(id);
-      const seq = ++trailSeqRef.current;
-      const src = sources.find((s) => s.id === id);
-      if (!src) return;
-      try {
-        const res = await fetch(
-          `/api/ingest/sources/${encodeURIComponent(src.name)}?limit=200`
-        );
-        if (seq !== trailSeqRef.current) return;
-        if (!res.ok) {
-          setTrail(null);
-          return;
-        }
-        const d = await res.json();
-        if (seq !== trailSeqRef.current) return;
-        setTrail(
-          d.trail.map((p: { latitude: number; longitude: number }) => [
-            p.latitude,
-            p.longitude,
-          ])
-        );
-      } catch {
-        if (seq === trailSeqRef.current) setTrail(null);
-      }
-    },
-    [sources]
-  );
+  // Trail (route) wordt geladen door het HistoryPanel bij selectie — zie
+  // onTrail hieronder; hier alleen de selectie zelf.
+  const selectSource = useCallback((id: string) => {
+    setSelectedId(id);
+  }, []);
 
   const mapVehicles = useMemo(() => toMapVehicles(sources), [sources]);
+  const selectedSource = useMemo(
+    () => sources.find((s) => s.id === selectedId) ?? null,
+    [sources, selectedId]
+  );
   const error = sourcesError ?? layersError;
 
   return (
@@ -321,6 +298,18 @@ export default function LiveMapPage() {
               </li>
             )}
           </ul>
+
+          {/* Geschiedenis-/routepaneel (uitgebreide details bij selectie) */}
+          {selectedSource && (
+            <div className="mt-3 border-t border-slate-200 pt-3">
+              <HistoryPanel
+                sourceId={selectedSource.id}
+                sourceName={selectedSource.name}
+                vehicleName={selectedSource.displayName || selectedSource.name}
+                onTrail={setTrail}
+              />
+            </div>
+          )}
         </aside>
 
         {/* Kaart — gegarandeerde hoogte op mobiel, vult desktop */}

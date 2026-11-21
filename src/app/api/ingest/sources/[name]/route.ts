@@ -88,8 +88,24 @@ export async function GET(req: NextRequest, { params }: Params) {
   // Niet-numerieke waarden (bv. ?limit=abc) gaven NaN → Prisma-fout (500).
   const limit = Number.isFinite(rawLimit) ? Math.min(2000, Math.max(10, rawLimit)) : 300;
 
+  // Tijdsvenster (geschiedenisfilter): ?from=...&to=... (ISO-datetimes).
+  const from = url.searchParams.get("from");
+  const to = url.searchParams.get("to");
+  const fromDate = from ? new Date(from) : null;
+  const toDate = to ? new Date(to) : null;
+
   const points = await prisma.ingestPoint.findMany({
-    where: { sourceId: source.id },
+    where: {
+      sourceId: source.id,
+      ...(fromDate || toDate
+        ? {
+            sampledAt: {
+              ...(fromDate && !Number.isNaN(fromDate.getTime()) ? { gte: fromDate } : {}),
+              ...(toDate && !Number.isNaN(toDate.getTime()) ? { lte: toDate } : {}),
+            },
+          }
+        : {}),
+    },
     orderBy: { sampledAt: "desc" },
     take: limit,
     select: { latitude: true, longitude: true, speedMps: true, sampledAt: true },

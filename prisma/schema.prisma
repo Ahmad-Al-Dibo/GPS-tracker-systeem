@@ -95,6 +95,13 @@ enum DeviceType {
   SOFTWARE
 }
 
+enum CategoryScope {
+  vehicle
+  person
+  tracker
+  history
+}
+
 // ─── Users & Auth (bestaand, uitgebreid) ────────────────
 
 model User {
@@ -116,10 +123,12 @@ model User {
   notifications Notification[]
   personsDeleted Person[]    @relation("PersonDeletedBy")
   uploadedDocuments Document[] @relation("DocumentUploadedBy")
+  savedHistoryViews SavedHistoryView[]
   vehiclesDeleted IngestSource[] @relation("VehicleDeletedBy")
   locationsCreated ManagedLocation[] @relation("LocationCreatedBy")
   routesCreated   Route[]       @relation("RouteCreatedBy")
   devicesOwned    GpsDevice[]
+  categories      Category[]
 
   @@map("users")
 }
@@ -236,6 +245,8 @@ model IngestSource {
   tasks    Task[]
   persons  VehiclePerson[]
   devices  GpsDevice[]
+  vehicleCategories VehicleCategory[]
+  trackerCategories TrackerSourceCategory[]
 
   @@index([ownerUserId])
   @@index([vehicleGroup])
@@ -267,6 +278,7 @@ model Person {
 
   deletedByUser User? @relation("PersonDeletedBy", fields: [deletedBy], references: [id], onDelete: SetNull)
   vehicles VehiclePerson[]
+  categories PersonCategory[]
 
   @@index([deletedAt])
   @@map("persons")
@@ -307,6 +319,96 @@ model VehiclePerson {
 
   @@unique([vehicleId, personId])
   @@map("vehicle_persons")
+}
+
+model Category {
+  id          String        @id @default(uuid()) @db.Uuid
+  ownerUserId String        @map("owner_user_id") @db.Uuid
+  scope       CategoryScope
+  name        String
+  iconEmoji   String        @default("📁") @map("icon_emoji")
+  description String?
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  owner                  User                     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  vehicleItems           VehicleCategory[]
+  personItems            PersonCategory[]
+  trackerSourceItems     TrackerSourceCategory[]
+  trackerDeviceItems     TrackerDeviceCategory[]
+  historyItems           SavedHistoryView[]
+
+  @@unique([ownerUserId, scope, name])
+  @@index([ownerUserId, scope])
+  @@map("categories")
+}
+
+/// Opgeslagen geschiedenisweergaven (kaart → geschiedenis): naam + voertuig +
+/// tijdsvenster, optioneel georganiseerd in een categorie (scope=history).
+model SavedHistoryView {
+  id          String    @id @default(uuid()) @db.Uuid
+  ownerUserId String    @map("owner_user_id") @db.Uuid
+  categoryId  String?   @map("category_id") @db.Uuid
+  name        String
+  vehicleId   String    @map("vehicle_id") @db.Uuid
+  fromTime    DateTime  @map("from_time")
+  toTime      DateTime  @map("to_time")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  owner    User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([ownerUserId])
+  @@index([categoryId])
+  @@map("saved_history_views")
+}
+
+model VehicleCategory {
+  categoryId String @map("category_id") @db.Uuid
+  vehicleId  String @map("vehicle_id") @db.Uuid
+
+  category Category     @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  vehicle  IngestSource @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@id([categoryId, vehicleId])
+  @@index([vehicleId])
+  @@map("vehicle_categories")
+}
+
+model PersonCategory {
+  categoryId String @map("category_id") @db.Uuid
+  personId   String @map("person_id") @db.Uuid
+
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  person   Person   @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@id([categoryId, personId])
+  @@index([personId])
+  @@map("person_categories")
+}
+
+model TrackerSourceCategory {
+  categoryId String @map("category_id") @db.Uuid
+  trackerId  String @map("tracker_id") @db.Uuid
+
+  category Category     @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  tracker  IngestSource @relation(fields: [trackerId], references: [id], onDelete: Cascade)
+
+  @@id([categoryId, trackerId])
+  @@index([trackerId])
+  @@map("tracker_source_categories")
+}
+
+model TrackerDeviceCategory {
+  categoryId String @map("category_id") @db.Uuid
+  deviceId   String @map("device_id") @db.Uuid
+
+  category Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  device   GpsDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@id([categoryId, deviceId])
+  @@index([deviceId])
+  @@map("tracker_device_categories")
 }
 
 model IngestPoint {
@@ -396,6 +498,7 @@ model GpsDevice {
   vehicle IngestSource? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
   owner   User?         @relation(fields: [ownerUserId], references: [id], onDelete: SetNull)
   points  IngestPoint[]
+  trackerCategories TrackerDeviceCategory[]
 
   @@index([vehicleId])
   @@index([status])
