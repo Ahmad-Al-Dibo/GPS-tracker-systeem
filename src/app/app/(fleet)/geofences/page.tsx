@@ -244,6 +244,37 @@ export default function GeofencesPage() {
             <p className="mb-2 text-sm font-medium text-slate-700">
               Teken de zone op de kaart
             </p>
+            {/* Teken-status + vorige/wis alles — zoals de vorige PolygonEditor */}
+            <div className="mb-2 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
+              <span className="font-medium text-slate-700">
+                {coords.length === 0 && "Klik op de kaart om punten te tekenen"}
+                {coords.length === 1 && "1 punt · klik nogmaals voor het volgende"}
+                {coords.length === 2 && "2 punten · nog minimaal 1 nodig voor polygon"}
+                {coords.length >= 3 && (
+                  <span className="text-green-600">
+                    ✓ Polygon gesloten ({coords.length} punten)
+                  </span>
+                )}
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCoords((c) => c.slice(0, -1))}
+                  disabled={coords.length === 0}
+                  className="text-blue-600 hover:underline disabled:opacity-40"
+                >
+                  ↩ Vorige
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCoords([])}
+                  disabled={coords.length === 0}
+                  className="text-red-500 hover:underline disabled:opacity-40"
+                >
+                  🗑 Wis alles
+                </button>
+              </div>
+            </div>
             <div className="h-[340px]">
               <TrackingMap
                 vehicles={[]}

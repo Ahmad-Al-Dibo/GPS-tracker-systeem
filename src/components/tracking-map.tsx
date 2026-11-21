@@ -921,7 +921,21 @@ export default function TrackingMap({
         <ZoomControl position="topright" />
         <MapController vehicles={vehicles} selectedId={selectedId} followId={followId} />
         <ClickHandler onMapClick={onMapClick} />
-        {/* Getekende polygon-punten (tekenmodus; 🔴 startpunt, 🔵 overig). */}
+        {/* Getekende polygon-punten (tekenmodus; 🔴 startpunt, 🔵 overig).
+            Vanaf 3 punten sluit Leaflet de vorm automatisch (dicht). */}
+        {drawPoints && drawPoints.length >= 3 && (
+          <Polygon
+            positions={drawPoints}
+            pathOptions={{
+              color: "#2563eb",
+              fillColor: "#2563eb",
+              fillOpacity: 0.1,
+              weight: 2,
+              opacity: 0.85,
+              lineJoin: "round",
+            }}
+          />
+        )}
         {drawPoints?.map((p, i) => (
           <CircleMarker
             key={`draw-${i}`}
