@@ -139,7 +139,10 @@ async function main() {
 
   // ── 4. GET: validaties teruggelezen ──
   const list = await (await fetch(`${BASE}/api/tasks`, { headers: H })).json();
-  const t1 = (list.tasks ?? []).find((t) => t.id === task.id);
+  const t1 = ((list.tasks ?? []) as {
+    id: string;
+    validations?: { atTime?: string | null; latitude?: number | null }[];
+  }[]).find((t) => t.id === task.id);
   check(
     t1?.validations?.length === 1 &&
       t1.validations[0].atTime === "00:00" &&
@@ -156,7 +159,7 @@ async function main() {
 
   // ── 6. Melding terugvinden (unieke taaktitel) ──
   const notifs = await (await fetch(`${BASE}/api/notifications?limit=50`, { headers: H })).json();
-  const ours = (notifs.notifications ?? []).filter((n) =>
+  const ours = ((notifs.notifications ?? []) as { title?: string | null; message?: string | null; body?: string | null }[]).filter((n) =>
     (n.title ?? "").includes(`Locatiecontrole: Taak2 ${tag}`)
   );
   check(ours.length === 1, `exact één melding met eigen tekst ( gevonden: ${ours.length} )`);
