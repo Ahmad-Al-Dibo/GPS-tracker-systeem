@@ -41,6 +41,8 @@ export default function GeofencesPage() {
     notifyOnExit: false,
   });
   const [coords, setCoords] = useState<[number, number][]>([]);
+  // Kaart standaard verborgen (mobiel): knop toont/verbergt de tekenkaart
+  const [mapVisible, setMapVisible] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [viewing, setViewing] = useState<Geofence | null>(null);
@@ -158,6 +160,7 @@ export default function GeofencesPage() {
             onClick={() => {
               setShowForm(true);
               setCoords([]);
+              setMapVisible(false);
               setError(null);
             }}
             className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
@@ -239,11 +242,19 @@ export default function GeofencesPage() {
             </label>
           </div>
 
-          {/* Polygon-tekenaar — dezelfde map-class als de kaartpagina (zoekveld, knoppen). */}
+          {/* Polygon-tekenaar — dezelfde map-class als de kaartpagina (zoekveld, knoppen).
+              Standaard verborgen: knop toont/verbergt de tekenkaart. */}
           <div className="mb-3">
-            <p className="mb-2 text-sm font-medium text-slate-700">
-              Teken de zone op de kaart
-            </p>
+            <div className="mb-2 flex items-center justify-between">
+              <p className="text-sm font-medium text-slate-700">Teken de zone op de kaart</p>
+              <button
+                type="button"
+                onClick={() => setMapVisible((v) => !v)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                {mapVisible ? "📍 Kaart verbergen" : "📍 Kaart tonen"}
+              </button>
+            </div>
             {/* Teken-status + vorige/wis alles — zoals de vorige PolygonEditor */}
             <div className="mb-2 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
               <span className="font-medium text-slate-700">
@@ -275,17 +286,21 @@ export default function GeofencesPage() {
                 </button>
               </div>
             </div>
-            <div className="h-[340px]">
-              <TrackingMap
-                vehicles={[]}
-                onMapClick={onDrawClick}
-                drawPoints={coords}
-              />
-            </div>
-            <p className="mt-2 text-xs text-slate-400">
-              Klik op de kaart om punten te tekenen. 🔴 = startpunt, 🔵 =
-              overige punten.
-            </p>
+            {mapVisible && (
+              <>
+                <div className="h-[340px]">
+                  <TrackingMap
+                    vehicles={[]}
+                    onMapClick={onDrawClick}
+                    drawPoints={coords}
+                  />
+                </div>
+                <p className="mt-2 text-xs text-slate-400">
+                  Klik op de kaart om punten te tekenen. 🔴 = startpunt, 🔵 =
+                  overige punten.
+                </p>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-3">
@@ -315,6 +330,17 @@ export default function GeofencesPage() {
               </button>
             )}
           </div>
+          {!saving && (coords.length < 3 || !form.name.trim()) && (
+            <p className="mt-2 text-xs text-amber-600">
+              ⚠ Opslaan nog niet mogelijk:{" "}
+              {!form.name.trim() && "vul een naam in"}
+              {!form.name.trim() && coords.length < 3 && " én "}
+              {coords.length < 3 &&
+                `teken minimaal 3 punten op de kaart (nu ${coords.length})${
+                  !mapVisible ? " — gebruik \u201c📍 Kaart tonen\u201d" : ""
+                }`}
+            </p>
+          )}
         </div>
       )}
 

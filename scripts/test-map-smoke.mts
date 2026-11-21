@@ -142,8 +142,12 @@ async function main() {
     .catch(() => false);
   if (btnVisible) {
     await newFenceBtn.click();
+    // Kaart staat standaard verborgen — eerst tonen
+    const showMapBtn = page.locator('button:has-text("📍 Kaart tonen")');
+    check((await showMapBtn.count()) > 0, "geofences: kaart-tonen-knop aanwezig");
+    await showMapBtn.first().click();
     await page.waitForSelector(".leaflet-container", { timeout: 15000 });
-    check(true, "geofences: kaart-class rendert na openen tekenmodus");
+    check(true, "geofences: kaart-class rendert na tonen");
     const searchField = page.locator('input[aria-label="Plaats zoeken"]');
     check((await searchField.count()) > 0, "geofences: zoekveld aanwezig (plaats zoeken)");
     // Tekenmodus: klikken op de kaart lanceert punten (drawPoints in TrackingMap)

@@ -23,8 +23,14 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/app/reports", label: "Rapportages", icon: "📊" },
 ];
 
-// Mobiele bottom-nav: exact dezelfde items, zelfde volgorde.
-const MOBILE_NAV = NAV_ITEMS;
+// Mobiele bottom-nav: alleen de kern-items (flex-1 verdeelt de breedte);
+// de volledige lijst blijft in de sidebar (desktop) en het ☰-menu (mobiel).
+const MOBILE_NAV: NavItem[] = [
+  { href: "/app", label: "Dashboard", icon: "🏠" },
+  { href: "/app/map", label: "Kaart", icon: "🗺️" },
+  { href: "/app/vehicles", label: "Voertuigen", icon: "🚗" },
+  { href: "/app/tasks", label: "Taken", icon: "✅" },
+];
 
 // Admin-hulpmiddelen onder de hoofdnavigatie (niet in de bottom-nav).
 const FOOTER_LINKS: { href: string; label: string; adminOnly?: boolean }[] = [
