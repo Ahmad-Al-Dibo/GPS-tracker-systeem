@@ -645,6 +645,10 @@ model Geofence {
   /// Polygon-coördinaten als JSON-array [[lat,lon],...]
   coordinates String   /// JSON string van [[lat,lon],...]
   isActive    Boolean  @default(true)
+  /// Eigen meldingstekst die bij betreden/verlaten als notificatie verschijnt.
+  notificationMessage String? @map("notification_message")
+  notifyOnEnter      Boolean  @default(true) @map("notify_on_enter")
+  notifyOnExit       Boolean  @default(false) @map("notify_on_exit")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 

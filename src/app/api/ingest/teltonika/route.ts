@@ -293,6 +293,10 @@ export async function POST(req: NextRequest) {
       newest.t > 946684800000 &&
       newest.t < 4102444800000;
     const sampledAt = hasValidTs ? new Date(newest.t) : receivedAt;
+    // Heading naar IngestSource.lastHeading — de auto-icon draait ermee.
+    // Geen heading in het record => laat de oude waarde staan.
+    const sourceHeading =
+      newest.heading != null ? ((Math.round(newest.heading) % 360) + 360) % 360 : null;
 
     try {
       const { calculateDistanceDelta } = await import("@/lib/distance");
@@ -312,6 +316,7 @@ export async function POST(req: NextRequest) {
           speedMps: newest.speedMps ?? null,
           sampledAt,
           receivedAt,
+          ...(sourceHeading != null ? { lastHeading: sourceHeading } : {}),
           lastCalcLat: newest.latitude,
           lastCalcLon: newest.longitude,
           lastCalcAt: sampledAt,
@@ -330,6 +335,7 @@ export async function POST(req: NextRequest) {
           speedMps: newest.speedMps ?? null,
           sampledAt,
           receivedAt,
+          ...(sourceHeading != null ? { lastHeading: sourceHeading } : {}),
         },
       });
     }
@@ -358,8 +364,24 @@ export async function POST(req: NextRequest) {
         statusLabel: signalStatusLabel(trackingState),
         sampledAt: sampledAt.toISOString(),
         receivedAt: receivedAt.toISOString(),
+        heading: newest.heading ?? null,
         ownerUserId: vehicle.ownerUserId,
       });
+    }
+
+    // Geofence-overgangen → notificatie met eigen meldingstekst (fire-and-forget).
+    // `vehicle` is vóór de update opgehaald: latitude/longitude = vorige positie.
+    if (!vehicle.deletedAt) {
+      const { checkGeofenceTransitions } = await import("@/lib/geofence-notify");
+      void checkGeofenceTransitions({
+        vehicleName: vehicle.displayName ?? vehicle.name,
+        ownerUserId: vehicle.ownerUserId,
+        prev:
+          vehicle.latitude != null && vehicle.longitude != null
+            ? { latitude: vehicle.latitude, longitude: vehicle.longitude }
+            : null,
+        next: { latitude: newest.latitude, longitude: newest.longitude },
+      }).catch(() => {});
     }
   }
 

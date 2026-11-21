@@ -22,6 +22,9 @@ type Geofence = {
   color: string;
   coordinates: string;
   isActive: boolean;
+  notificationMessage: string | null;
+  notifyOnEnter: boolean;
+  notifyOnExit: boolean;
   createdAt: string;
 };
 
@@ -29,7 +32,14 @@ export default function GeofencesPage() {
   const [me, setMe] = useState<{ role: string } | null>(null);
   const [fences, setFences] = useState<Geofence[]>([]);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ name: "", description: "", color: "#2563eb" });
+  const [form, setForm] = useState({
+    name: "",
+    description: "",
+    color: "#2563eb",
+    notificationMessage: "",
+    notifyOnEnter: true,
+    notifyOnExit: false,
+  });
   const [coords, setCoords] = useState<[number, number][]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -76,6 +86,9 @@ export default function GeofencesPage() {
           name: form.name.trim(),
           description: form.description || null,
           color: form.color,
+          notificationMessage: form.notificationMessage || null,
+          notifyOnEnter: form.notifyOnEnter,
+          notifyOnExit: form.notifyOnExit,
           coordinates: JSON.stringify(coords),
         }),
       });
@@ -84,7 +97,14 @@ export default function GeofencesPage() {
         return;
       }
       setShowForm(false);
-      setForm({ name: "", description: "", color: "#2563eb" });
+      setForm({
+        name: "",
+        description: "",
+        color: "#2563eb",
+        notificationMessage: "",
+        notifyOnEnter: true,
+        notifyOnExit: false,
+      });
       setCoords([]);
       void load();
     } finally {
@@ -172,6 +192,39 @@ export default function GeofencesPage() {
                 />
                 <span className="font-mono text-xs text-slate-500">{form.color}</span>
               </div>
+            </label>
+          </div>
+
+          {/* Meldingen instellen (eigen meldingstekst; betreden/verlaten) */}
+          <div className="mb-3 grid gap-3 sm:grid-cols-3">
+            <label className="text-sm text-slate-700 sm:col-span-2">
+              Meldingstekst (optioneel)
+              <input
+                value={form.notificationMessage}
+                onChange={(e) =>
+                  setForm({ ...form, notificationMessage: e.target.value })
+                }
+                placeholder="Standaardmelding bij betreden/verlaten (leeg = automatisch bericht)"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-blue-500 focus:ring-1 focus:ring-blue-100"
+              />
+            </label>
+            <label className="flex items-center gap-2 self-end text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={form.notifyOnEnter}
+                onChange={(e) => setForm({ ...form, notifyOnEnter: e.target.checked })}
+                className="h-4 w-4"
+              />
+              Melden bij betreden
+            </label>
+            <label className="flex items-center gap-2 self-end text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={form.notifyOnExit}
+                onChange={(e) => setForm({ ...form, notifyOnExit: e.target.checked })}
+                className="h-4 w-4"
+              />
+              Melden bij verlaten
             </label>
           </div>
 

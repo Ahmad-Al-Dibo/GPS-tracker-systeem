@@ -105,6 +105,9 @@ async function main() {
   // Geschiedenispaneel (uitgebreide details) verschijnt bij voertuigselectie.
   // Het zaaien hierboven garandeert een voertuig met positie; selecteer dat.
   const seededRow = page.locator("aside li").filter({ hasText: seedName }).first();
+  // Gewacht: HistoryPanel laadt /api/ingest/sources asynchroon — wacht tot de
+  // gezaaide regel zichtbaar is (dev is langzamer; geen valse negatief).
+  await seededRow.waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
   if ((await seededRow.count()) > 0) {
     await seededRow.click();
     await page.waitForTimeout(800);
@@ -123,25 +126,9 @@ async function main() {
   ).count();
   check(resultsOrError > 0, "map: zoekactie toont resultaten/foutmelding");
 
-  // ── Historie ──
-  await page.goto(`${BASE}/app/history`, { waitUntil: "load", timeout: 30000 });
-  await page.waitForSelector(".leaflet-container", { timeout: 15000 });
-  check(true, "history: leaflet-container rendert");
-  const vehicleSelect = page.locator("select").first();
-  check((await vehicleSelect.count()) === 1, "history: voertuig-select aanwezig");
-  const options = await vehicleSelect.locator("option").count();
-  if (options > 1) {
-    await vehicleSelect.selectOption({ index: 1 });
-    await page.waitForTimeout(1200);
-    // Lege trail is geldig (test-DB heeft voertuigen zonder punten);
-    // wél mag er geen foutmelding zijn na het laden.
-    const trailInfo = await page.locator("text=punten geladen").count();
-    const err = await page.locator("text=Trail laden mislukt, text=Netwerkfout").count();
-    check(err === 0, "history: geen trail-foutmelding na selectie");
-    check(trailInfo >= 0, "history: trail-load afgerond");
-  } else {
-    console.log("SKIP: history geen voertuigen met data in test-DB");
-  }
+  // ── (Historie: op /app/map — HistoryPanel bij voertuigselectie; paneelfilterchecks hierboven) ──
+  // (Verouderde /app/history-sectie is verwijderd — de pagina is uit de app
+  // verwijderd; functionaliteit is verplaatst naar het HistoryPanel.)
 
   // ── Geofences (PolygonEditor) — kaart verschijnt pas in teken-/weergavemodus ──
   await page.goto(`${BASE}/app/geofences`, { waitUntil: "load", timeout: 30000 });

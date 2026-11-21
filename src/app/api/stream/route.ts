@@ -97,6 +97,7 @@ export async function GET(req: NextRequest) {
           latitude: u.latitude,
           longitude: u.longitude,
           speedKmh: u.speedKmh,
+          heading: u.heading,
           moving: u.moving,
           status: u.status,
           statusLabel: u.statusLabel,

@@ -7,18 +7,23 @@ import { useEffect, useState, useCallback } from "react";
 
 type NavItem = { href: string; label: string; icon: string };
 
-// Vier hoofdsecties — desktop-sidebar, mobiele overlay én bottom-nav
-// renderen allemaal uit deze lijst (zelfde volgorde). De overige pagina's
-// (kaart, historie, instellingen, …) blijven via directe URL bereikbaar,
-// maar zijn geen hoofdsectie meer.
+// Hoofdsecties — desktop-sidebar, mobiele overlay én bottom-nav renderen
+// allemaal uit deze lijst (zelfde volgorde).
 const NAV_ITEMS: NavItem[] = [
   { href: "/app", label: "Dashboard", icon: "🏠" },
+  { href: "/app/map", label: "Kaart", icon: "🗺️" },
   { href: "/app/vehicles", label: "Voertuigen", icon: "🚗" },
   { href: "/app/persons", label: "Personen", icon: "👥" },
   { href: "/app/devices", label: "GPS-apparaten", icon: "📡" },
+  { href: "/app/geofences", label: "Geofences", icon: "📍" },
+  { href: "/app/rules", label: "Regels", icon: "📋" },
+  { href: "/app/locations", label: "Locaties", icon: "📌" },
+  { href: "/app/tasks", label: "Taken", icon: "✅" },
+  { href: "/app/alerts", label: "Alerts", icon: "⚠️" },
+  { href: "/app/reports", label: "Rapportages", icon: "📊" },
 ];
 
-// Mobiele bottom-nav: exact dezelfde vier items, zelfde volgorde.
+// Mobiele bottom-nav: exact dezelfde items, zelfde volgorde.
 const MOBILE_NAV = NAV_ITEMS;
 
 // Admin-hulpmiddelen onder de hoofdnavigatie (niet in de bottom-nav).

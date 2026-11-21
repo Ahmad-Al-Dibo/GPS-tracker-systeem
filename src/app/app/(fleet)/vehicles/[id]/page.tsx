@@ -453,6 +453,7 @@ export default function VehicleDetailPage() {
                     latitude: vehicle.latitude,
                     longitude: vehicle.longitude,
                     speedKmh: vehicle.speedKmh ?? null,
+                    heading: null,
                     moving: false,
                     status: "recent",
                     observedAt: new Date().toISOString(),

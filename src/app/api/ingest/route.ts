@@ -167,8 +167,22 @@ async function trackerIngest(req: NextRequest, trackerKey: string) {
         statusLabel: signalStatusLabel(trackingState),
         sampledAt: sampledAt.toISOString(),
         receivedAt: receivedAt.toISOString(),
+        heading: d.heading ?? source.lastHeading ?? null,
         ownerUserId: source.ownerUserId,
       });
+
+      // Geofence-overgangen → notificatie (fire-and-forget); `source` is vóór
+      // de update opgehaald = vorige positie.
+      const { checkGeofenceTransitions } = await import("@/lib/geofence-notify");
+      void checkGeofenceTransitions({
+        vehicleName: source.displayName ?? source.name,
+        ownerUserId: source.ownerUserId,
+        prev:
+          source.latitude != null && source.longitude != null
+            ? { latitude: source.latitude, longitude: source.longitude }
+            : null,
+        next: { latitude: d.latitude, longitude: d.longitude },
+      }).catch(() => {});
     }
 
     return NextResponse.json({
@@ -384,8 +398,22 @@ export async function POST(req: NextRequest) {
         statusLabel: signalStatusLabel(trackingState),
         sampledAt: sampledAt.toISOString(),
         receivedAt: receivedAt.toISOString(),
+        heading: d.heading ?? source.lastHeading ?? null,
         ownerUserId: source.ownerUserId,
       });
+
+      // Geofence-overgangen → notificatie (fire-and-forget); vorige positie
+      // komt uit de upsert-eenheid `existing` (vóór de update).
+      const { checkGeofenceTransitions } = await import("@/lib/geofence-notify");
+      void checkGeofenceTransitions({
+        vehicleName: source.displayName ?? source.name,
+        ownerUserId: source.ownerUserId,
+        prev:
+          existing && existing.latitude != null && existing.longitude != null
+            ? { latitude: existing.latitude, longitude: existing.longitude }
+            : null,
+        next: { latitude: d.latitude, longitude: d.longitude },
+      }).catch(() => {});
     }
 
     return NextResponse.json({

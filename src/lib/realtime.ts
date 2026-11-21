@@ -17,6 +17,8 @@ export type VehiclePositionUpdate = {
   latitude: number;
   longitude: number;
   speedKmh: number | null;
+  /** GPS-richting in graden (0–360); null = niet bekend */
+  heading: number | null;
   moving: boolean;
   /** Afgeleide signaalstatus (zelfde logica als /api/vehicles). */
   status: string;

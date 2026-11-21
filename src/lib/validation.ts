@@ -22,6 +22,7 @@ export const ingestLocationSchema = z.object({
   longitude: z.number().finite().min(-180).max(180),
   accuracyMeters: z.number().finite().min(0).max(100_000).nullable().optional(),
   speedMps: z.number().finite().min(0).max(200).nullable().optional(),
+  heading: z.number().finite().min(0).max(360).nullable().optional(),
   sampledAt: z.union([z.string(), z.number()]).optional(),
   event_id: z.union([z.string().max(128), z.number().int()]).optional(),
   event_id_alt: z.string().max(128).optional(),

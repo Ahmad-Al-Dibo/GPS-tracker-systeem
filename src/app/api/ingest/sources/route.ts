@@ -39,6 +39,8 @@ export async function GET() {
       speedMps: s.speedMps,
       // SPEED-CONTRACT: speedKmh = alleen live snelheid (null als niet vers).
       speedKmh: speedLiveKmh,
+      // GPS-richting (FMC920 heading → lastHeading) voor rotatie van het auto-icoon
+      heading: s.lastHeading ?? null,
       lastSpeedKmh: lastKnownSpeedKmh(s.speedMps),
       moving: speedLiveKmh != null && s.speedMps != null && s.speedMps >= 1.0,
       sampledAt: s.sampledAt?.toISOString() ?? null,

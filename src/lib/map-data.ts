@@ -14,6 +14,8 @@ export type VehicleSourceRow = {
   latitude: number | null;
   longitude: number | null;
   speedKmh: number | null;
+  /** GPS-richting in graden (0–360); alleen aanwezig op /api/ingest/sources */
+  heading?: number | null;
   moving: boolean;
   status: string;
   sampledAt?: string | null;
@@ -37,6 +39,8 @@ export function applyVehiclePosition(
     latitude: number;
     longitude: number;
     speedKmh: number | null;
+    /** GPS-richting 0–360° (Legacy-ingest zonder heading = null) */
+    heading: number | null;
     moving: boolean;
     status: string;
     sampledAt: string;
@@ -50,6 +54,7 @@ export function applyVehiclePosition(
           latitude: u.latitude,
           longitude: u.longitude,
           speedKmh: u.speedKmh,
+          heading: u.heading ?? r.heading ?? null,
           moving: u.moving,
           status: u.status,
           trackingState: u.status,
@@ -72,6 +77,7 @@ export function toMapVehicles(sources: VehicleSourceRow[]): MapVehicle[] {
       latitude: s.latitude as number,
       longitude: s.longitude as number,
       speedKmh: s.speedKmh,
+      heading: s.heading ?? null,
       moving: s.moving,
       status: s.status,
       // Valt terug op receivedAt i.p.v. "nu": een nieuwe timestamp per render

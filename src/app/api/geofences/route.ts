@@ -11,6 +11,10 @@ const geofenceSchema = z.object({
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#3b82f6"),
   coordinates: z.string().min(2), // JSON array string
   isActive: z.boolean().default(true),
+  // Geofence-meldingstekst; leeg = standaardbericht op betreden
+  notificationMessage: z.string().trim().max(200).nullable().optional(),
+  notifyOnEnter: z.boolean().optional(),
+  notifyOnExit: z.boolean().optional(),
 });
 
 export async function GET() {
@@ -50,7 +54,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Ongeldige coördinaten" }, { status: 400 });
   }
 
-  const fence = await prisma.geofence.create({ data: parsed.data });
+  const fence = await prisma.geofence.create({
+    data: {
+      ...parsed.data,
+      notifyOnEnter: parsed.data.notifyOnEnter ?? true,
+      notifyOnExit: parsed.data.notifyOnExit ?? false,
+    },
+  });
   await logAudit(auth.user.id, "geofence.created", "geofence", fence.id, { name: fence.name });
 
   return NextResponse.json(

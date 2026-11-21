@@ -32,6 +32,8 @@ export type MapVehicle = {
   moving: boolean;
   status: string;
   observedAt: string;
+  /** GPS-richting in graden (0–360); null = onbekend → rol niet */
+  heading: number | null;
 };
 
 export type MapZone = {
@@ -101,17 +103,33 @@ type Props = {
   legendExtra?: { color: string; label: string }[];
 };
 
-/** Emoji-marker; optioneel naam + snelheid als label */
+/** Opvallende geometrie: een kant-op sedan/van — in de richting van de GPS-heading gedraaid. */
+function vehicleIconSvg(bodyColor: string, moving: boolean): string {
+  const opacity = moving ? "0.85" : "0.55";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 48" width="40" height="19">
+        <rect x="8" y="10" width="84" height="26" rx="10" fill="${bodyColor}"/>
+        <rect x="34" y="6" width="32" height="18" rx="8" fill="${bodyColor}"/>
+        <rect x="38" y="9" width="24" height="13" rx="5" fill="#fff" opacity="${opacity}"/>
+        <circle cx="88" cy="22" r="2.5" fill="#fff" opacity="0.8"/>
+        <circle cx="28" cy="40" r="5.5" fill="#fff" opacity="0.85"/>
+        <circle cx="28" cy="40" r="2.5" fill="#0f172a" opacity="0.95"/>
+        <circle cx="72" cy="40" r="5.5" fill="#fff" opacity="0.85"/>
+        <circle cx="72" cy="40" r="2.5" fill="#0f172a" opacity="0.95"/>
+      </svg>`;
+}
+
+/** Auto-marker (kant-op sedan) met label; het chassis rolt met de GPS-heading. */
 function vehicleIcon(
-  emoji: string,
   label: string,
   moving: boolean,
   selected: boolean,
   showNames: boolean,
   showSpeed: boolean,
-  speedKmh: number | null
+  speedKmh: number | null,
+  heading: number | null
 ): L.DivIcon {
   const border = selected ? "#38bdf8" : moving ? "#4ade80" : "#94a3b8";
+  const bodyColor = selected ? "#38bdf8" : moving ? "#4ade80" : "#64748b";
   const size = selected ? 48 : 40;
   let labelText = "";
   if (showNames) labelText = label;
@@ -121,11 +139,13 @@ function vehicleIcon(
   const labelHtml = labelText
     ? `<div class="va-label">${escapeHtml(labelText)}</div>`
     : "";
+  const rotate = heading != null ? Math.min(Math.max(Math.round(heading), 0), 359) : 0;
   return L.divIcon({
     className: "va-marker",
-    html: `<div class="va-pin" style="--va-border:${border};width:${size}px;height:${size}px">
-        <span>${emoji}</span>
-      </div>${labelHtml}`,
+    html: `<div class="va-pin" style="--va-border:${border};width:${size}px;height:${size}px;transform:rotate(${rotate}deg);transition:transform .35s ease">
+        <div style="display:flex;align-items:center;justify-content:center;color:${bodyColor};filter:drop-shadow(0 2px 2px rgba(0,0,0,.45))">${vehicleIconSvg(bodyColor, moving)}</div>
+        ${labelHtml}
+      </div>`,
     iconSize: [size, size + 22],
     iconAnchor: [size / 2, size / 2],
     popupAnchor: [0, -size / 2],
@@ -179,18 +199,18 @@ const vehicleIconCache = new Map<string, L.DivIcon>();
 const locationIconCache = new Map<string, L.DivIcon>();
 
 function cachedVehicleIcon(
-  emoji: string,
   label: string,
   moving: boolean,
   selected: boolean,
   showNames: boolean,
   showSpeed: boolean,
-  speedKmh: number | null
+  speedKmh: number | null,
+  heading: number | null
 ): L.DivIcon {
-  const key = [emoji, label, moving, selected, showNames, showSpeed, speedKmh].join("\u0000");
+  const key = [label, moving, selected, showNames, showSpeed, speedKmh, heading ?? -1].join("\u0000");
   const hit = vehicleIconCache.get(key);
   if (hit) return hit;
-  const icon = vehicleIcon(emoji, label, moving, selected, showNames, showSpeed, speedKmh);
+  const icon = vehicleIcon(label, moving, selected, showNames, showSpeed, speedKmh, heading);
   if (vehicleIconCache.size > 400) vehicleIconCache.clear();
   vehicleIconCache.set(key, icon);
   return icon;
@@ -238,6 +258,36 @@ function MapController({
     map.panTo([v.latitude, v.longitude], { animate: true, duration: 0.5 });
   }, [followId, vehicles, map]);
 
+  return <MapSizeGuard map={map} />;
+}
+
+// Gemiste-formaat-fix: Leaflet moet de container hermeten zodra zijn maat
+// wijzigt (panel-animatie, browser-fonts, tab/overlay-wissel) — anders
+// blijft de kaart leeg ("laadt soms niet"). Geanonimiseerde naam is onbekend
+// bij private mount-points, dus we observeren de map-container zelf.
+function MapSizeGuard({ map }: { map: L.Map }) {
+  useEffect(() => {
+    const el = map.getContainer();
+    let raf: number | null = null;
+    const schedule = () => {
+      if (raf !== null) cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        raf = null;
+        map.invalidateSize({ animate: false });
+      });
+    };
+    const obs = new ResizeObserver(schedule);
+    obs.observe(el);
+    window.addEventListener("resize", schedule, { passive: true });
+    // Eén keer op mount: "map laadt niet" is vaak een eerste render direct
+    // na mount, vóór het uiteindelijke layout.
+    schedule();
+    return () => {
+      obs.disconnect();
+      window.removeEventListener("resize", schedule);
+      if (raf !== null) cancelAnimationFrame(raf);
+    };
+  }, [map]);
   return null;
 }
 
@@ -968,13 +1018,13 @@ export default function TrackingMap({
             key={v.id}
             position={[v.latitude, v.longitude]}
             icon={cachedVehicleIcon(
-              v.iconEmoji,
               v.name,
               v.moving,
               v.id === selectedId,
               showNames,
               showSpeed,
-              v.speedKmh
+              v.speedKmh,
+              v.heading ?? null
             )}
             eventHandlers={{
               click: (e) => {
