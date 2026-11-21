@@ -304,12 +304,12 @@ export default function GeofencesPage() {
           {/* Tekenaar — dezelfde map-class als de kaartpagina.
               Standaard verborgen: knop toont/verbergt de tekenkaart. */}
           <div className="mb-3">
-            <div className="mb-2 flex items-center justify-between">
+            <div className="relative z-30 mb-2 flex items-center justify-between gap-2">
               <p className="text-sm font-medium text-slate-700">Teken de zone op de kaart</p>
               <button
                 type="button"
                 onClick={() => setMapVisible((v) => !v)}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="min-h-[40px] shrink-0 rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
               >
                 {mapVisible ? "📍 Kaart verbergen" : "📍 Kaart tonen"}
               </button>
@@ -456,7 +456,16 @@ export default function GeofencesPage() {
             )}
             {mapVisible && (
               <>
-                <div className="h-[340px]">
+                <div className="relative h-[340px]">
+                  {/* Sluitknop óp de kaart — altijd bereikbaar, ook als de
+                      kaart open is (rechtsonder, buiten de leaflet-controls) */}
+                  <button
+                    type="button"
+                    onClick={() => setMapVisible(false)}
+                    className="absolute bottom-2 right-2 z-[20] min-h-[40px] rounded-lg bg-white/95 px-3 py-2 text-xs font-semibold text-slate-700 shadow-md hover:bg-white"
+                  >
+                    ✕ Kaart sluiten
+                  </button>
                   <TrackingMap
                     vehicles={[]}
                     onMapClick={onDrawClick}
@@ -478,52 +487,64 @@ export default function GeofencesPage() {
             )}
           </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              onClick={save}
-              disabled={saving || effectiveCoords.length < 3 || !form.name.trim()}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-            >
-              {saving ? "Bezig…" : "Opslaan"}
-            </button>
-            <button
-              onClick={() => setShowForm(false)}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50"
-            >
-              Annuleren
-            </button>
-            <span className="text-xs text-slate-400">
-              {drawMode === "circle"
-                ? circleCenter
-                  ? `◉ cirkel (straal ${formatRadius(circleRadiusM)})`
-                  : "geen middelpunt"
-                : `${coords.length} punten getekend`}
-            </span>
-            {coords.length > 0 && (
+          {/* Opslaan-rij: sticky zodat de knop zichtbaar/klikbaar blijft
+              ook wanneer de (hoge) tekenkaart open staat. Boven de mobiele
+              bottom-nav (72px) gepositioneerd. */}
+          <div className="sticky bottom-[72px] z-30 mt-4 lg:bottom-3">
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white/95 px-2 py-2 backdrop-blur">
               <button
-                type="button"
-                onClick={() => setCoords([])}
-                className="ml-2 text-xs text-blue-600 hover:underline"
+                onClick={save}
+                disabled={saving || effectiveCoords.length < 3 || !form.name.trim()}
+                className="min-h-[40px] rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
               >
-                Wissen
+                {saving ? "Bezig…" : "Opslaan"}
               </button>
+              <button
+                onClick={() => setShowForm(false)}
+                className="min-h-[40px] rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50"
+              >
+                Annuleren
+              </button>
+              <span className="text-xs text-slate-400">
+                {drawMode === "circle"
+                  ? circleCenter
+                    ? `◉ cirkel (straal ${formatRadius(circleRadiusM)})`
+                    : "geen middelpunt"
+                  : `${coords.length} punten getekend`}
+              </span>
+              {(coords.length > 0 || circleCenter) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (drawMode === "circle") {
+                      setCircleCenter(null);
+                      setCircleRadiusM(250);
+                    } else {
+                      setCoords([]);
+                    }
+                  }}
+                  className="ml-2 text-xs text-blue-600 hover:underline"
+                >
+                  Wissen
+                </button>
+              )}
+            </div>
+            {!saving && (!form.name.trim() || effectiveCoords.length < 3) && (
+              <p className="mt-2 text-xs text-amber-600">
+                ⚠ Opslaan nog niet mogelijk:{" "}
+                {!form.name.trim() && "vul een naam in"}
+                {!form.name.trim() && effectiveCoords.length < 3 && " én "}
+                {effectiveCoords.length < 3 &&
+                  (drawMode === "circle"
+                    ? `plaats het middelpunt op de kaart${
+                        !mapVisible ? " — gebruik \u201c📍 Kaart tonen\u201d" : ""
+                      }`
+                    : `teken minimaal 3 punten op de kaart (nu ${coords.length})${
+                        !mapVisible ? " — gebruik \u201c📍 Kaart tonen\u201d" : ""
+                      }`)}
+              </p>
             )}
           </div>
-          {!saving && (!form.name.trim() || effectiveCoords.length < 3) && (
-            <p className="mt-2 text-xs text-amber-600">
-              ⚠ Opslaan nog niet mogelijk:{" "}
-              {!form.name.trim() && "vul een naam in"}
-              {!form.name.trim() && effectiveCoords.length < 3 && " én "}
-              {effectiveCoords.length < 3 &&
-                (drawMode === "circle"
-                  ? `plaats het middelpunt op de kaart${
-                      !mapVisible ? " — gebruik \u201c📍 Kaart tonen\u201d" : ""
-                    }`
-                  : `teken minimaal 3 punten op de kaart (nu ${coords.length})${
-                      !mapVisible ? " — gebruik \u201c📍 Kaart tonen\u201d" : ""
-                    }`)}
-            </p>
-          )}
         </div>
       )}
 
