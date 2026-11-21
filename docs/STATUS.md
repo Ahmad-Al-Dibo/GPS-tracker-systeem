@@ -77,3 +77,15 @@ Statussen: **DONE** (geverifieerd in code/productie) · **ACTIVE** (lopend) ·
 | `reports/RP001` | Eerste FMC920-connectie via Pinggy (~80%) — opgevolgd door productie |
 | `reports/RP003` | Stakeholder-overzicht fase 1–2; testtabellen accuraat, "nog te verifiëren"-lijst grotendeels opgelost |
 | `docs/beslissingen/` 003/004/007/008/009/011 | Beslissingen met "superseded"-header (zie kop in elk bestand) |
+
+## Bekende issues (dev-omgeving)
+
+- **Playwright-herlaad-loop in dev**: op dit "slow filesystem"-systeem raakt de
+  Turbopack-watcher soms in een toestand waarbij pagina's blijven herladen
+  ("Fast Refresh rebuilding" zonder wijzigingen) — `test:map`/`test-trackers-ui`
+  hangen dan bij het inlogscherm. **Niet productie-relevant** (geen HMR in
+  productiebuilds); werkoplossing: dev-server herstarten vóór browsertesten.
+  `test:map` draaide meermaals 18/18 op een verse server (2026-11-20/21).
+- **Flakieke externe afhankelijkheden in tests**: de geocode-check in `test:map`
+  hangt aan de externe geocode-API (op sommige netwerken geblokkeerd) — bij
+  herhaling groen.
