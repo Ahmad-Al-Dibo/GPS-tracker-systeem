@@ -192,7 +192,9 @@ function NotificationBell() {
       >
         🔔
         {unread > 0 && (
-          <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-semibold text-white">
+          <span
+            className="status-pulse absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-500 px-1 text-[9px] font-semibold text-white"
+          >
             {unread > 99 ? "99+" : unread}
           </span>
         )}
@@ -275,6 +277,27 @@ function NotificationBell() {
   );
 }
 
+/** Live SSE-status (/api/stream) — design-spec: groene mono status rechtsboven. */
+function StreamStatus() {
+  const [status, setStatus] = useState<"live" | "offline">("offline");
+  useEffect(() => {
+    const es = new EventSource("/api/stream");
+    es.onopen = () => setStatus("live");
+    es.onerror = () => setStatus("offline");
+    return () => es.close();
+  }, []);
+  return (
+    <span
+      className={`font-mono text-[11px] font-medium ${
+        status === "live" ? "text-emerald-500" : "text-zinc-500"
+      }`}
+      title={status === "live" ? "Live-verbinding actief" : "Geen live-verbinding"}
+    >
+      ● {status === "live" ? "LIVE" : "OFFLINE"}
+    </span>
+  );
+}
+
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -283,12 +306,27 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const activePage =
-    NAV_ITEMS.find(
-      (item) =>
-        pathname === item.href ||
-        (item.href !== "/app" && pathname.startsWith(item.href + "/"))
-    ) ?? NAV_ITEMS[0];
+  // Rol-weergave (design-spec): wisselt de kijkwijze, persisteert in
+  // localStorage en staat op de shell als data-role (filtering volgt in fase B).
+  const [viewRole, setViewRole] = useState<"ops" | "maint">("ops");
+  const [searchQ, setSearchQ] = useState("");
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("gps-view-role");
+      if (saved === "maint" || saved === "ops") setViewRole(saved);
+    } catch {
+      // geen opslag beschikbaar — standaard "ops"
+    }
+  }, []);
+  const changeViewRole = (r: "ops" | "maint") => {
+    setViewRole(r);
+    try {
+      localStorage.setItem("gps-view-role", r);
+    } catch {
+      // geen opslag beschikbaar — voorkeur geldt dan voor deze sessie
+    }
+  };
+  // Actieve-pagina-context vervallen (design-spec topbar: zoek + rol).
 
   const loadMe = useCallback(
     async (signal?: AbortSignal) => {
@@ -388,7 +426,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="app-shell flex min-h-screen">
+    <div className="app-shell flex min-h-screen" data-role={viewRole}>
       {/* Sidebar desktop */}
       <aside className="app-sidebar fixed inset-y-0 left-0 z-[100] hidden w-[220px] flex-col lg:flex">
         <div className="app-brand flex items-center gap-3 px-4 py-5">
@@ -513,20 +551,55 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       {/* Main content */}
       <div className="flex min-w-0 flex-1 flex-col pb-16 lg:pb-0 lg:pl-[220px]">
         <main className="app-main flex min-h-0 flex-1 flex-col">
-          <header className="app-topbar hidden items-center justify-between px-6 lg:flex">
-            <div className="flex items-center gap-2 text-[13px]">
-              <span className="text-slate-400">GPS Manager</span>
-              <span className="text-slate-300">/</span>
-              <span className="font-semibold text-slate-700">{activePage.label}</span>
+          <header className="app-topbar hidden items-center justify-between gap-4 px-6 lg:flex">
+            {/* Links: zoekveld + rol-wisselaar (design-spec) */}
+            <div className="flex min-w-0 items-center gap-3">
+              <form
+                className="w-[384px] max-w-[42vw]"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const q = searchQ.trim().toLowerCase();
+                  if (!q) return;
+                  const hit = NAV_ITEMS.find((i) => i.label.toLowerCase().includes(q));
+                  if (hit) router.push(hit.href);
+                }}
+              >
+                <input
+                  type="search"
+                  value={searchQ}
+                  onChange={(e) => setSearchQ(e.target.value)}
+                  placeholder="Zoek pagina… (Enter)"
+                  aria-label="Zoeken"
+                  className="w-full rounded-lg border border-zinc-700/60 bg-[#18181B] px-3 py-2 text-[13px] text-zinc-100 placeholder-zinc-500 focus:border-blue-500 focus:outline-none"
+                />
+              </form>
+              <div className="flex shrink-0 origin-left scale-90 items-center gap-1 rounded-full border border-zinc-700/60 bg-[#18181B] p-1 text-[12px] sm:scale-100">
+                {(["ops", "maint"] as const).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    aria-pressed={viewRole === r}
+                    onClick={() => changeViewRole(r)}
+                    className={`rounded-full px-3 py-1 font-semibold transition-colors ${
+                      viewRole === r
+                        ? "bg-[#2563eb] text-white"
+                        : "text-zinc-400 hover:text-white"
+                    }`}
+                  >
+                    {r === "ops" ? "Ops" : "Maint"}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex shrink-0 items-center gap-3">
+              <StreamStatus />
               <NotificationBell />
               <span className="app-avatar app-avatar-top">
                 {me?.username?.slice(0, 1).toUpperCase() ?? "?"}
               </span>
               <div>
-                <p className="text-[12px] font-semibold text-slate-800">{me?.username ?? ""}</p>
-                <p className="text-[10px] text-slate-400">{me?.role ?? "Beheerder"}</p>
+                <p className="text-[12px] font-semibold text-zinc-100">{me?.username ?? ""}</p>
+                <p className="text-[10px] text-zinc-500">{me?.role ?? "Beheerder"}</p>
               </div>
             </div>
           </header>
