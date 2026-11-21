@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ErrorBanner } from "@/components/ui";
 import { apiRequest, jsonRequest } from "@/lib/http";
+import { copyText as copyTextToClipboard } from "@/lib/clipboard";
 
 type ApiKeyRow = {
   id: string;
@@ -89,10 +90,11 @@ export default function ApiKeysPage() {
   }
 
   async function copyKey(raw: string) {
-    try {
-      await navigator.clipboard.writeText(raw);
+    if (await copyTextToClipboard(raw)) {
       flashSuccess("Gekopieerd!", 2000);
-    } catch {}
+    } else {
+      flashSuccess("Kopiëren mislukt — selecteer de key handmatig.", 3000);
+    }
   }
 
   return (

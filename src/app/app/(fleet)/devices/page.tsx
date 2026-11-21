@@ -13,6 +13,7 @@ import {
   type EntityCategory,
 } from "@/components/entity-category-controls";
 import { apiRequest, jsonRequest } from "@/lib/http";
+import { copyText as copyTextToClipboard } from "@/lib/clipboard";
 import { formatDateTime } from "@/lib/format";
 
 type TrackerRow = {
@@ -202,11 +203,11 @@ export default function TrackersPage() {
   }, []);
 
   async function copyText(value: string, key: string) {
-    try {
-      await navigator.clipboard.writeText(value);
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
       setCopied(key);
       setTimeout(() => setCopied((c) => (c === key ? null : c)), 1600);
-    } catch {
+    } else {
       setCopied(null);
     }
   }

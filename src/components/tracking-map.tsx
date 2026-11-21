@@ -19,6 +19,7 @@ import {
 } from "react-leaflet";
 import L from "leaflet";
 import { TILE_STYLES, type TileStyle } from "@/lib/map-tiles";
+import { copyText } from "@/lib/clipboard";
 import { formatTime } from "@/lib/format";
 
 export type { TileStyle } from "@/lib/map-tiles";
@@ -356,7 +357,8 @@ function ContextMenuHandler({
   };
 
   const handleCopy = () => {
-    navigator.clipboard?.writeText(`${lat.toFixed(6)}, ${lon.toFixed(6)}`).catch(() => {});
+    // Helper vangt NotAllowedError af + legacy-fallback (geen console-fout)
+    void copyText(`${lat.toFixed(6)}, ${lon.toFixed(6)}`);
     setMenu(null);
   };
 
@@ -838,7 +840,7 @@ export default function TrackingMap({
   drawPoints,
   showNames = true,
   showSpeed = true,
-  tileStyle = "osm",
+  tileStyle = "voyager",
   zones = [],
   locations = [],
   routeLine = null,

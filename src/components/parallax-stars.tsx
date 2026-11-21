@@ -22,11 +22,26 @@ export interface ParallaxStarsBackgroundProps {
   fixed?: boolean;
 }
 
-/** Willekeurige box-shadow-coördinaten voor "duizenden" sterren. */
-const generateBoxShadows = (n: number): string => {
-  let value = `${Math.floor(Math.random() * 2000)}px ${Math.floor(Math.random() * 2000)}px #FFF`;
+/** Willekeurige box-shadow-coördinaten voor "duizenden" sterren.
+ *  Deterministische PRNG (mulberry32, vaste seed) zodat server en client
+ *  exact dezelfde sterren tekenen — anders faalt de SSR-hydration (React
+ *  vergelijkt de server-HTML met de client-render). */
+const mulberry32 = (seed: number) => {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
+
+const generateBoxShadows = (n: number, seed: number): string => {
+  const rnd = mulberry32(seed);
+  let value = `${Math.floor(rnd() * 2000)}px ${Math.floor(rnd() * 2000)}px #FFF`;
   for (let i = 2; i <= n; i++) {
-    value += `, ${Math.floor(Math.random() * 2000)}px ${Math.floor(Math.random() * 2000)}px #FFF`;
+    value += `, ${Math.floor(rnd() * 2000)}px ${Math.floor(rnd() * 2000)}px #FFF`;
   }
   return value;
 };
@@ -40,10 +55,10 @@ export function ParallaxStarsBackground({
   fill = false,
   fixed = false,
 }: ParallaxStarsBackgroundProps) {
-  // Eénmalig genereren — geen herbouw bij re-renders
-  const shadowsSmall = useMemo(() => generateBoxShadows(700), []);
-  const shadowsMedium = useMemo(() => generateBoxShadows(200), []);
-  const shadowsBig = useMemo(() => generateBoxShadows(100), []);
+  // Eénmalig genereren — dezelfde waarden op server én client (vaste seeds)
+  const shadowsSmall = useMemo(() => generateBoxShadows(700, 0x51a7), []);
+  const shadowsMedium = useMemo(() => generateBoxShadows(200, 0xb00b), []);
+  const shadowsBig = useMemo(() => generateBoxShadows(100, 0xcafe), []);
   const lines = title ? title.split("\n") : [];
 
   // Vaste modus = puur achtergrondlaagje (geen children, geen hoogte-gedoe)

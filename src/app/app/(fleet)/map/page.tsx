@@ -196,7 +196,7 @@ export default function LiveMapPage() {
   const error = sourcesError ?? layersError;
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col lg:h-[calc(100dvh-64px)] lg:overflow-hidden">
       {/* Header met gradient — stapelt netjes op mobiel */}
       <div className="flex flex-col gap-3 border-b border-blue-100 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <div>
@@ -250,10 +250,10 @@ export default function LiveMapPage() {
           aria-hidden="true"
         />
       )}
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[320px_1fr]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[320px_1fr] lg:grid-rows-[minmax(0,1fr)]">
         {/* Voertuigenlijst — vast kolom op lg+; drawer op kleinere schermen */}
         <aside
-          className={`order-2 overflow-y-auto border-slate-200 bg-white p-3 lg:order-1 lg:block lg:max-h-none lg:border-b-0 lg:border-r ${
+          className={`order-2 min-h-0 overflow-y-auto border-slate-200 bg-white p-3 lg:order-1 lg:block lg:max-h-none lg:border-b-0 lg:border-r ${
             listOpen
               ? "fixed inset-y-0 left-0 z-[110] block w-[86vw] max-w-[340px] border-r shadow-2xl lg:static lg:z-auto lg:w-auto lg:max-w-none lg:shadow-none"
               : "hidden max-h-[38vh] border-b"
