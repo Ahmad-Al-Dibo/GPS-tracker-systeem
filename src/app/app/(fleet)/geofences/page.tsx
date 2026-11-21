@@ -6,10 +6,10 @@ import dynamic from "next/dynamic";
 import { ErrorBanner } from "@/components/ui";
 import { apiRequest, jsonRequest } from "@/lib/http";
 
-const PolygonEditor = dynamic(() => import("@/components/polygon-editor"), {
+const TrackingMap = dynamic(() => import("@/components/tracking-map"), {
   ssr: false,
   loading: () => (
-    <div className="flex h-[350px] items-center justify-center rounded-xl bg-slate-100 text-slate-400">
+    <div className="flex h-[340px] items-center justify-center rounded-xl bg-slate-100 text-slate-400">
       Kaart laden…
     </div>
   ),
@@ -68,6 +68,17 @@ export default function GeofencesPage() {
   }, [load]);
 
   const isAdmin = me?.role === "admin";
+
+  // Tekenmodus: klik op de kaart voegt het punt toe aan coords.
+  // Klikken in het zoekveld negeren we (de SearchControl heeft focus nodig).
+  function onDrawClick(pos: [number, number], target?: EventTarget | null) {
+    if (
+      target instanceof HTMLElement &&
+      target.closest('input[aria-label="Plaats zoeken"]')
+    )
+      return;
+    setCoords((c) => [...c, pos]);
+  }
 
   async function save() {
     if (!form.name.trim()) {
@@ -228,18 +239,21 @@ export default function GeofencesPage() {
             </label>
           </div>
 
-          {/* Polygon-tekenaar */}
+          {/* Polygon-tekenaar — dezelfde map-class als de kaartpagina (zoekveld, knoppen). */}
           <div className="mb-3">
             <p className="mb-2 text-sm font-medium text-slate-700">
               Teken de zone op de kaart
             </p>
-            <PolygonEditor
-              onChange={(c) => setCoords(c)}
-              readOnly={false}
-            />
+            <div className="h-[340px]">
+              <TrackingMap
+                vehicles={[]}
+                onMapClick={onDrawClick}
+                drawPoints={coords}
+              />
+            </div>
             <p className="mt-2 text-xs text-slate-400">
-              Klik op de kaart om punten te plaatsen. Bij 3+ punten sluit de zone
-              automatisch. 🔴 = startpunt, 🔵 = overige punten.
+              Klik op de kaart om punten te tekenen. 🔴 = startpunt, 🔵 =
+              overige punten.
             </p>
           </div>
 
@@ -260,6 +274,15 @@ export default function GeofencesPage() {
             <span className="text-xs text-slate-400">
               {coords.length} punten getekend
             </span>
+            {coords.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setCoords([])}
+                className="ml-2 text-xs text-blue-600 hover:underline"
+              >
+                Wissen
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -285,10 +308,20 @@ export default function GeofencesPage() {
           {viewing.description && (
             <p className="mb-3 text-sm text-slate-500">{viewing.description}</p>
           )}
-          <PolygonEditor
-            initialCoords={parseCoords(viewing.coordinates)}
-            readOnly={true}
-          />
+          <div className="h-[340px]">
+            <TrackingMap
+              vehicles={[]}
+              zones={[
+                {
+                  id: viewing.id,
+                  name: viewing.name,
+                  description: viewing.description,
+                  color: viewing.color,
+                  coordinates: parseCoords(viewing.coordinates),
+                },
+              ]}
+            />
+          </div>
         </div>
       )}
 

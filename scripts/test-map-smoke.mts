@@ -143,19 +143,19 @@ async function main() {
   if (btnVisible) {
     await newFenceBtn.click();
     await page.waitForSelector(".leaflet-container", { timeout: 15000 });
-    check(true, "geofences: polygon-editor rendert na openen tekenmodus");
-    const drawInfo = await page.locator("text=Klik op de kaart om punten te tekenen").count();
-    check(drawInfo > 0, "geofences: teken-instructie zichtbaar");
-    // Polygon tekenen: 3 klikken → "Polygon gesloten"
+    check(true, "geofences: kaart-class rendert na openen tekenmodus");
+    const searchField = page.locator('input[aria-label="Plaats zoeken"]');
+    check((await searchField.count()) > 0, "geofences: zoekveld aanwezig (plaats zoeken)");
+    // Tekenmodus: klikken op de kaart lanceert punten (drawPoints in TrackingMap)
     const map = page.locator(".leaflet-container").first();
     const box = await map.boundingBox();
     if (box) {
       await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.4);
       await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.4);
       await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.6);
-      await page.waitForTimeout(400);
-      const closed = await page.locator("text=Polygon gesloten").count();
-      check(closed > 0, "geofences: 3 klikken sluit polygon");
+      await page.waitForTimeout(500);
+      const drawn = await page.locator("text=3 punten getekend").count();
+      check(drawn > 0, "geofences: 3 klikken tellen 3 punten");
     }
   } else {
     check(false, "geofences: + Nieuwe geofence-knop aanwezig (admin)");

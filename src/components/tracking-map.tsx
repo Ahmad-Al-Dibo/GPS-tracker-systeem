@@ -12,6 +12,7 @@ import {
   Popup,
   Polygon,
   Circle,
+  CircleMarker,
   ZoomControl,
   useMap,
   useMapEvents,
@@ -83,7 +84,7 @@ type Props = {
   followId?: string | null;
   trail?: [number, number][];
   onSelect?: (id: string) => void;
-  onMapClick?: () => void;
+  onMapClick?: (pos: [number, number], target?: EventTarget | null) => void;
   showNames?: boolean;
   showSpeed?: boolean;
   tileStyle?: TileStyle;
@@ -97,6 +98,8 @@ type Props = {
   onSaveSelection?: (sel: SelectionMarker) => void;
   /** Rechtermuisknop → "Opslaan als locatie" */
   onSaveAsLocation?: (sel: SelectionMarker) => void;
+  /** Getekende polygon-punten (tekenmodus; e.g. geofence-formulier) */
+  drawPoints?: [number, number][];
   /** Legenda tonen */
   showLegend?: boolean;
   /** Extra legenda-items (door pagina aangeleverd) */
@@ -291,10 +294,14 @@ function MapSizeGuard({ map }: { map: L.Map }) {
   return null;
 }
 
-function ClickHandler({ onMapClick }: { onMapClick?: () => void }) {
+function ClickHandler({
+  onMapClick,
+}: {
+  onMapClick?: (pos: [number, number], target?: EventTarget | null) => void;
+}) {
   useMapEvents({
-    click() {
-      onMapClick?.();
+    click(e) {
+      onMapClick?.([e.latlng.lat, e.latlng.lng], e.originalEvent.target);
     },
   });
   return null;
@@ -827,6 +834,7 @@ export default function TrackingMap({
   trail,
   onSelect,
   onMapClick,
+  drawPoints,
   showNames = true,
   showSpeed = true,
   tileStyle = "osm",
@@ -913,6 +921,21 @@ export default function TrackingMap({
         <ZoomControl position="topright" />
         <MapController vehicles={vehicles} selectedId={selectedId} followId={followId} />
         <ClickHandler onMapClick={onMapClick} />
+        {/* Getekende polygon-punten (tekenmodus; 🔴 startpunt, 🔵 overig). */}
+        {drawPoints?.map((p, i) => (
+          <CircleMarker
+            key={`draw-${i}`}
+            center={p}
+            radius={i === 0 ? 7 : 5}
+            color={i === 0 ? "#dc2626" : "#2563eb"}
+            fillColor={i === 0 ? "#dc2626" : "#2563eb"}
+            fillOpacity={1}
+            weight={1}
+            opacity={1}
+          >
+            <Popup>{i === 0 ? "Startpunt" : `Punt ${i + 1}`}</Popup>
+          </CircleMarker>
+        ))}
         <SearchControl onSaveSelection={onSaveSelection} />
         <ContextMenuHandler onSaveAsLocation={onSaveAsLocation} />
         <LocateButton />
