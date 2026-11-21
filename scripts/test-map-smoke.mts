@@ -160,6 +160,24 @@ async function main() {
       await page.waitForTimeout(500);
       const drawn = await page.locator("text=3 punten getekend").count();
       check(drawn > 0, "geofences: 3 klikken tellen 3 punten");
+
+      // Cirkelmodus: middelpunt plaatsen → straalbediening (slider + diameter)
+      const circleBtn = page.locator('button:has-text("◉ Cirkel")');
+      if ((await circleBtn.count()) > 0) {
+        await circleBtn.first().click();
+        await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.55);
+        await page.waitForTimeout(400);
+        check(
+          (await page.locator('input[type="range"]').count()) > 0,
+          "geofences: cirkelmodus toont straal-slider"
+        );
+        check(
+          (await page.locator("text=diameter").count()) > 0,
+          "geofences: straal/diameter-weergave aanwezig"
+        );
+      } else {
+        check(false, "geofences: cirkelmodus-knop aanwezig");
+      }
     }
   } else {
     check(false, "geofences: + Nieuwe geofence-knop aanwezig (admin)");

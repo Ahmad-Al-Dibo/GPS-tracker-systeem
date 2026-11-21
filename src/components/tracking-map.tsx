@@ -100,6 +100,8 @@ type Props = {
   onSaveAsLocation?: (sel: SelectionMarker) => void;
   /** Getekende polygon-punten (tekenmodus; e.g. geofence-formulier) */
   drawPoints?: [number, number][];
+  /** Voorvertoning cirkel-tekenen: middelpunt + straal in meters */
+  drawCircle?: { center: [number, number]; radiusM: number } | null;
   /** Legenda tonen */
   showLegend?: boolean;
   /** Extra legenda-items (door pagina aangeleverd) */
@@ -835,6 +837,7 @@ export default function TrackingMap({
   onSelect,
   onMapClick,
   drawPoints,
+  drawCircle,
   showNames = true,
   showSpeed = true,
   tileStyle = "osm",
@@ -921,6 +924,21 @@ export default function TrackingMap({
         <ZoomControl position="topright" />
         <MapController vehicles={vehicles} selectedId={selectedId} followId={followId} />
         <ClickHandler onMapClick={onMapClick} />
+        {/* Cirkel-voorvertoning (tekenmodus cirkel) */}
+        {drawCircle && (
+          <Circle
+            center={drawCircle.center}
+            radius={drawCircle.radiusM}
+            pathOptions={{
+              color: "#2563eb",
+              weight: 2,
+              opacity: 0.9,
+              fillColor: "#2563eb",
+              fillOpacity: 0.12,
+              dashArray: "6 4",
+            }}
+          />
+        )}
         {/* Getekende polygon-punten (tekenmodus; 🔴 startpunt, 🔵 overig).
             Vanaf 3 punten sluit Leaflet de vorm automatisch (dicht). */}
         {drawPoints && drawPoints.length >= 3 && (
