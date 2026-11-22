@@ -1,0 +1,101 @@
+/* Industrial Dark phase A: typography + dark shell - cut from globals.css (lines 270-368); changing content breaks the cascade. */
+/* ═══ Industrial Dark — fase A: thema-overrides ═══ */
+
+/* Typografie: Plus Jakarta Sans (UI) + JetBrains Mono (telemetrie) */
+body {
+  font-family: var(--font-jakarta, "Plus Jakarta Sans", system-ui, -apple-system, sans-serif);
+}
+.font-mono,
+code,
+kbd,
+samp,
+pre {
+  font-family: var(--font-jetbrains, "JetBrains Mono", ui-monospace, SFMono-Regular, monospace);
+}
+
+/* ─── Shell in donker ─── */
+.app-sidebar {
+  background:
+    radial-gradient(ellipse at 8% 100%, rgba(59, 130, 246, 0.14), transparent 38%),
+    linear-gradient(180deg, #0e0e11 0%, #121216 100%);
+  box-shadow: 5px 0 22px rgba(0, 0, 0, 0.45);
+}
+.app-brand {
+  border-bottom-color: rgba(63, 63, 70, 0.4);
+}
+.app-nav-link {
+  color: var(--sidebar-text);
+}
+.app-nav-link:hover {
+  color: #f4f4f5;
+  background: rgba(63, 63, 70, 0.4);
+}
+.app-nav-link.is-active,
+.app-nav-link.is-active:hover {
+  background: var(--sidebar-active-bg);
+  box-shadow: 0 5px 14px rgba(37, 99, 235, 0.3);
+}
+.app-nav-icon {
+  background: rgba(63, 63, 70, 0.5);
+}
+.app-nav-link.is-active .app-nav-icon {
+  background: rgba(59, 130, 246, 0.35);
+}
+.app-user {
+  border-color: rgba(63, 63, 70, 0.4);
+}
+.app-main {
+  background: transparent;
+}
+.app-topbar {
+  border-bottom-color: rgba(63, 63, 70, 0.4);
+  background: rgba(24, 24, 27, 0.9);
+}
+.app-content {
+  /* Transparant zodat de vaste sterrenhemel (layout) doorschijnt;
+     alleen de subtiele blauwe glows blijven als sfeerlicht */
+  background:
+    radial-gradient(ellipse at 78% 8%, rgba(59, 130, 246, 0.08), transparent 48%),
+    radial-gradient(ellipse at 12% 96%, rgba(59, 130, 246, 0.05), transparent 42%);
+}
+.app-content h1 {
+  color: #fafafa;
+}
+.app-content table {
+  color: #d4d4d8;
+}
+.app-content thead {
+  color: #a1a1aa;
+}
+.app-content input:not([type="checkbox"]):not([type="radio"]),
+.app-content select,
+.app-content textarea {
+  border-color: rgba(63, 63, 70, 0.6);
+  background-color: rgba(24, 24, 27, 0.9);
+  color: #e4e4e7;
+}
+.app-content input::placeholder,
+.app-content textarea::placeholder {
+  color: #71717a;
+}
+.app-content input:not([type="checkbox"]):not([type="radio"]):focus,
+.app-content select:focus,
+.app-content textarea:focus {
+  border-color: var(--primary);
+  outline: 3px solid rgba(59, 130, 246, 0.2);
+}
+.app-mobile-header {
+  border-bottom-color: rgba(63, 63, 70, 0.4);
+  background: rgba(24, 24, 27, 0.95);
+  color: #fafafa;
+}
+.app-menu-toggle,
+.app-bottom-nav {
+  border-color: rgba(63, 63, 70, 0.4);
+  background: rgba(24, 24, 27, 0.95);
+}
+.app-mobile-menu {
+  background: #101013;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.6);
+}
+

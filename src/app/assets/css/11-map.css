@@ -1,0 +1,79 @@
+/* Map: va-markers, attribution, z-index layers - cut from globals.css (lines 639-715); changing content breaks the cascade. */
+/* Kaart-markers */
+.va-marker {
+  background: transparent !important;
+  border: none !important;
+}
+/* Voertuig-pin: transparant — alleen de auto + naam, geen cirkel/achtergrond */
+.va-pin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  font-size: 16px;
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+.va-pin:hover {
+  transform: scale(1.1);
+}
+.va-pin.selected {
+  transform: scale(1.15);
+}
+/* Alleen het chassis draait mee met de GPS-heading; het label blijft recht */
+.va-car {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.35s ease;
+}
+.va-label {
+  margin-top: 4px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.92);
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+/* Leaflet attributie compact */
+.leaflet-control-attribution {
+  font-size: 9px !important;
+  background: rgba(255, 255, 255, 0.8) !important;
+}
+
+/* Kaart z-index beperken tot zijn container — voorkomt overlap met sidebar/menu */
+.leaflet-container {
+  isolation: isolate;
+  z-index: 0;
+}
+.leaflet-pane {
+  z-index: 1 !important;
+}
+.leaflet-top,
+.leaflet-bottom {
+  z-index: 2 !important;
+}
+.leaflet-control {
+  z-index: 3 !important;
+}
+.tracking-map .leaflet-right .leaflet-control-zoom {
+  margin-top: 108px;
+  margin-right: 12px;
+}
+.leaflet-popup-pane,
+.leaflet-tooltip-pane {
+  z-index: 4 !important;
+}
+
+.location-edit-popup {
+  z-index: 9999;
+}
+

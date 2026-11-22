@@ -1,0 +1,27 @@
+/* View-transitions, fade-in, toast-in, status-pulse - cut from globals.css (lines 448-472); changing content breaks the cascade. */
+/* ─── Animaties: view-transitions, fades, toast, pulse ─── */
+.app-sidebar { view-transition-name: main-nav; }
+.app-topbar { view-transition-name: toolbar; }
+.app-content { view-transition-name: main-content; }
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.25s;
+  animation-timing-function: ease-in-out;
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.fade-in { animation: fade-in 0.25s ease-in-out; }
+@keyframes toast-in {
+  from { transform: translateX(100%); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.toast-in { animation: toast-in 0.4s cubic-bezier(0.4, 0, 0.2, 1); }
+@keyframes status-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.6); }
+  70% { box-shadow: 0 0 0 7px rgba(59, 130, 246, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+}
+.status-pulse { animation: status-pulse 1.8s ease-out infinite; }
+

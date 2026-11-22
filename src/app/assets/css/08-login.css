@@ -1,0 +1,43 @@
+/* Login/home page (transparent over stars, logo, card, submit) - cut from globals.css (lines 531-571); changing content breaks the cascade. */
+.login-shell {
+  /* Sterrenhemel (ParallaxStarsBackground) schijnt door — geen eigen vlak */
+  background: transparent;
+}
+
+.home-brand-mark {
+    background: linear-gradient(145deg, #318bff, #1261df);
+    box-shadow: 0 5px 14px rgba(35, 119, 245, 0.22);
+}
+
+.home-brand-mark svg {
+    width: 32px;
+    height: 32px;
+}
+
+.login-logo {
+  background: linear-gradient(145deg, #318bff, #1261df);
+  box-shadow: 0 10px 24px rgba(35, 119, 245, 0.3);
+}
+
+.login-logo svg {
+  width: 35px;
+  height: 35px;
+}
+
+.login-card {
+  border-color: rgba(63, 63, 70, 0.4);
+  border-radius: 18px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+
+.login-submit {
+  background: linear-gradient(100deg, #17243d, #223b63);
+  transition: background 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+
+.login-submit:hover {
+  background: linear-gradient(100deg, #2377f5, #1765db);
+  box-shadow: 0 6px 16px rgba(35, 119, 245, 0.23);
+  transform: translateY(-1px);
+}
+

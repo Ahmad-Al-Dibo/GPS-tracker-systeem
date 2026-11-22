@@ -1,0 +1,19 @@
+/* Mobile: topbar padding, scroll container, bottom-nav margin - cut from globals.css (lines 573-589); changing content breaks the cascade. */
+@media (max-width: 1023px) {
+  .app-content {
+    padding-top: 56px;
+  }
+
+  /* Scroll-container: voldoende ondermarge zodat content niet
+     achter de fixed bottom-nav (~56px) verdwijnt */
+  .app-main {
+    padding-bottom: 72px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .app-content .h-full {
+    min-height: calc(100vh - 160px);
+  }
+}
+
