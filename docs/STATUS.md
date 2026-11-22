@@ -101,3 +101,11 @@ Statussen: **DONE** (geverifieerd in code/productie) · **ACTIVE** (lopend) ·
   in `RUNBOOK-NETCUP.md` §"Update-deploy": teltonika + scripts verplicht,
   bouwen vóór swap, migrate als root (gps mag het env-bestand niet lezen),
   health moet de **globale** `"status":"ok"` matchen (niet de subchecks).
+- **Tweede schaduw van dezelfde valkuil (2026-11-22, FMC920 offline)**:
+  `--exclude=teltonika` sloot óók `src/app/api/ingest/teltonika/` uit (tar
+  matcht overal in het pad) → ingest-route ontbrak in de build → gps-tcp
+  kreeg 404 op elke AVL-batch (`accepted:0`) → apparaat bleef "offline"
+  terwijl IMEI/records wél aankwamen. Hersteld met run3-deploy (tar met
+  beide mappen + ingest-routecheck in het health-blok: 400/401 = bestaat,
+  404 = rollback). Les: controleer vóór upload met
+  `tar -tzf ... | grep -E 'ingest/teltonika/route.ts|^teltonika/server.mjs'`.

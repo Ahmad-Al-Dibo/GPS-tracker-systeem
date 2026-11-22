@@ -263,6 +263,28 @@ tar -czf /tmp/gps-deploy-<ref>.tar.gz \
 crasht in een herstartlus en de health meldt `degraded`
 (`gpsTcpService: onbereikbaar`) terwijl de web-app "gewoon" draait.
 **`scripts/` is verPLICHT** — `gps-jobs` draait `tsx scripts/jobs.ts`.
+
+⚠️ **VALKUIL (incident deploy16, 2026-11-22): NOOIT `--exclude=teltonika`
+gebruiken.** tar-excludes matchen overal in het pad — dat patroon sloot niet
+alleen de root-map `teltonika/` uit, maar óók
+`src/app/api/ingest/teltonika/` (zelfde mapnaam!). Gevolg: de ingest-route
+ontbrak in de build → gps-tcp kreeg **404** op elke AVL-batch →
+`accepted:0` → geen data in de DB → apparaat bleef "offline" op het
+dashboard terwijl IMEI/records wél aankwamen. Controleer de tar-inhoud
+vóór upload:
+
+```bash
+tar -tzf /tmp/gps-deploy-<ref>.tar.gz | grep -E 'ingest/teltonika/route.ts|^teltonika/server.mjs'
+# beide moeten terugkomen
+```
+
+En neem in het health-blok een ingest-routecheck op (400/401 = bestaat,
+404 = rollback):
+
+```bash
+curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/api/ingest/teltonika -H 'Content-Type: application/json' -d '{}'
+```
+
 Even controleren na het uitpakken: `systemctl list-units 'gps-*'` → alle drie
 `active` voor je de swap doet.
 
