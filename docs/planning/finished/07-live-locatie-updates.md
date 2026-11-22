@@ -1,6 +1,6 @@
 # Plan 07 — Live locatie-updates (WebSocket/SSE)
 
-**Status:** actief
+**Status:** afgerond — geverifieerd in code 2026-11-22 (zie STATUS.md, LIVE-tabel)
 **Prioriteit:** MIDDEN — gebruiker moet locatie-wijzigingen direct zien
 **Datum:** 2026-11-05
 

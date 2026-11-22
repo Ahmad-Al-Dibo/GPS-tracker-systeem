@@ -1,6 +1,6 @@
 # Plan 06 — Batch-koppeling 60+ apparaten
 
-**Status:** actief
+**Status:** gepland — nog niet gestart (zie STATUS.md; deels overbodig door auto-registration)
 **Prioriteit:** HOOG — schaalbaarheid naar 60+ FMC920-apparaten
 **Datum:** 2026-11-05
 

@@ -1,6 +1,6 @@
 # Projectstatus — taken & roadmap
 
-**Laarste bijgewerkt:** 2026-11-21 (kaart/geofences-features: geofences-pagina → TrackingMap + auto-icon-rotatie + map-fix; geofence-meldingen; menu-uitbreiding)
+**Laatste bijgewerkt:** 2026-11-22 (repo-schoonmaak + CSS gesplitst naar `assets/css/` secties; design-fase A/B + dashboard zonder kaart + ☰-drawer + hydration/clipboard-fixes op `feature/design-industrial-dark`, nog niet gemerged/gedeployed)
 **Dit bestand is de enige bron van waarheid** voor wat gedaan/lopend/gepland/
 geannuleerd is. Individuele documenten kunnen verouderde claims bevatten; bij
 tegenstrijdigheid wint dit bestand.
@@ -20,7 +20,7 @@ Statussen: **DONE** (geverifieerd in code/productie) · **ACTIVE** (lopend) ·
 | Unified tracker-model (hardware IMEI's + mobiele app, auto-registration, verify/revoke) | **DONE** | `test:trackers` (bijgewerkt model), `test-dedupe`, `test-ingest-edge` |
 | Developer-pagina (`/app/dev`: metrics, API-fouten, serverlogs) | **DONE** | `test-dev.mjs` 6/6 |
 | Uploads (voertuigfoto's, documenten, pasfoto's) | **DONE** | `test-uploads.mjs` 13/13; productie-uploadcyclus geverifieerd |
-| Dashboard-KPI's + notificatie-bel + alerts-paginering | **DONE** | `test:map` 18/18 |
+| Dashboard-KPI's + notificatie-bel + alerts-paginering | **DONE** | `test:map` ALLE SMOKES (laatst 2026-11-22) |
 | Security-hardening (rate-limits, IDOR, timing-safe login, races, validatie) | **DONE** | nginx 429 geverifieerd; zie `audits/CODE-REVIEW-2026-11-19.md` |
 | Backups (dagelijks, incl. uploads) + restore-drill | **DONE** | drill 2026-11-20: productie == hersteld |
 | Deploy-pipeline (build → swap → verify op Netcup VPS) | **DONE** | 6 succesvolle deploys |
@@ -46,6 +46,7 @@ Statussen: **DONE** (geverifieerd in code/productie) · **ACTIVE** (lopend) ·
 | 15 | Test-herstel: `test-trackers.mts` (oud IngestSource-model) + `test-trackers-ui.mts` (selectors) | **ACTIVE** | test-drift, geen productiebug |
 | 16 | RP002 financieel rapport (Word, eindtabel 10–80 apparaten) | **BLOCKED** | wacht op 3 aankoopbedragen van de klant |
 | 17 | Kaart/geofences-UX: geofences-pagina → TrackingMap (zoekveld, knoppen, fullscreen, zoom); auto-icoon met GPS-heading-rotatie (FMC920 `lastHeading`); MapSizeGuard (map laadt soms niet); geofence-meldingen met eigen meldingstekst (betreden/verlaten, SMS vrij); menu-uitbreiding (Kaart, Geofences, Regels, Locaties, Taken, Alerts, Rapportages); `/app/history`-pagina verwijderd (functionaliteit zit in HistoryPanel op de kaart) | **DONE** | 2026-11-21; commits `22f9563`; deploy 10 op VPS, productie-verifieerd (kaart 200, geofences-API werkend) |
+| 18 | Design "Industrial Dark" (fase A thema/shell + fase B KPI/bento/toasts) + dashboard zonder kaart/voertuigenlijst + ☰-drawer voertuigenlijst (mobiel) + sterrenhemel in layout + hydration/clipboard-fixes + kaart in standaardkleuren (voyager) | **DONE** | 2026-11-22; branch `feature/design-industrial-dark` (`ed430ae`…`72b886f` + dit); **nog niet gemerged/gedeployed** — wacht op akkoord |
 
 ## DONE — voltooide fase-plannen (verplaatst naar `planning/finished/`)
 
@@ -53,6 +54,7 @@ Statussen: **DONE** (geverifieerd in code/productie) · **ACTIVE** (lopend) ·
 |---|---|---|
 | 03 | Accounts, home, dashboard, locatiebeheer | 2026-10 |
 | 04 | FMC920 codec-8E parse-bug | 2026-11-14 |
+| 07 | Live locatie-updates (SSE `/api/stream`, coalescing 1/s, polling-fallback, "X geleden") | 2026-11-22 |
 | 08 | Phase 1 codebase-audit + cleanup (security, map-refactor) | 2026-11-14 |
 | 09 | Phase 2 unified trackers (auto-registration, mobiele app) | 2026-11-15 |
 
@@ -86,10 +88,10 @@ Statussen: **DONE** (geverifieerd in code/productie) · **ACTIVE** (lopend) ·
   ("Fast Refresh rebuilding" zonder wijzigingen) — `test:map`/`test-trackers-ui`
   hangen dan bij het inlogscherm. **Niet productie-relevant** (geen HMR in
   productiebuilds); werkoplossing: dev-server herstarten. Productie is hierop
-  GEVERIFIEERD (2026-11-21): https://autosab.duckdns.org/login?callbackUrl=...
-  rendert normaal, geen loop — productiebuild heeft geen HMR/watcher. Zie ook
-  `test:map` draaide meermaals 18/18 op een verse server (2026-11-20/21). vóór browsertesten.
-  `test:map` draaide meermaals 18/18 op een verse server (2026-11-20/21).
+  GEVERIFIEERD (2026-11-21): https://autosab.duckdns.org/login rendert normaal,
+  geen loop — de productiebuild heeft geen HMR/watcher. De dev-server crashte
+  ook enkele keren tussen sessies door (poort 3000 vrij); herstarten volstaat.
 - **Flakieke externe afhankelijkheden in tests**: de geocode-check in `test:map`
   hangt aan de externe geocode-API (op sommige netwerken geblokkeerd) — bij
-  herhaling groen.
+  herhaling groen. De kaarttegels komen van de CARTO-CDN (voyager); OSM's
+  tileserver rate-limitte (429) en gaf lege tegels bij intensief testen.
