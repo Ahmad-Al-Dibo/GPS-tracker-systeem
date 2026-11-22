@@ -1,0 +1,99 @@
+/* ── MagicBento-stijl interactieve kaarten (bento-card.tsx) ──────────────
+   Spotlight, glow-rand, deeltjes (sterren) en ripple — puur CSS, de JS
+   in bento-card.tsx zet --mouse-x/--mouse-y en de glow-variabelen. */
+
+.bento-card {
+  transition: transform 0.15s ease-out, border-color 0.3s ease;
+}
+
+/* Gloed die de muis volgt — achter de content (z-index -1 binnen de
+   geisoleerde kaart), zodat tekst niet overdonderd wordt. */
+.bento-card .spotlight-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(
+    var(--bento-radius, 300px) circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+    var(--bento-glow, rgba(59, 130, 246, 0.15)),
+    transparent 80%
+  );
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+.bento-card:hover .spotlight-overlay {
+  opacity: 1;
+}
+
+/* Glow-rand: alleen de 1px-rand licht op (mask-composite xor). */
+.bento-card .border-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  padding: 1px;
+  background: radial-gradient(
+    var(--bento-radius, 300px) circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+    var(--bento-glow-border, rgba(59, 130, 246, 0.8)),
+    transparent 40%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  z-index: 2;
+}
+.bento-card:hover .border-glow {
+  opacity: 1;
+}
+
+/* Zwevende deeltjes (sterren) bij hover */
+.bento-particle {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--bento-glow-solid, rgba(59, 130, 246, 1));
+  box-shadow: 0 0 6px var(--bento-glow-border, rgba(59, 130, 246, 0.6));
+  pointer-events: none;
+  z-index: 100;
+  animation: bento-particle 2.6s ease-in-out forwards;
+}
+@keyframes bento-particle {
+  0% { transform: translate(0, 0) scale(0); opacity: 0; }
+  12% { transform: translate(0, 0) scale(1); opacity: 1; }
+  100% {
+    transform: translate(var(--dx, 0), var(--dy, 0)) scale(0.6);
+    opacity: 0;
+  }
+}
+.bento-particle.is-out {
+  animation: bento-particle-out 0.3s ease forwards;
+}
+@keyframes bento-particle-out {
+  to { transform: scale(0); opacity: 0; }
+}
+
+/* Klik-ripple */
+.bento-ripple {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--bento-glow-border, rgba(59, 130, 246, 0.5));
+  transform: translate(-50%, -50%) scale(0);
+  pointer-events: none;
+  z-index: 101;
+  animation: bento-ripple 0.7s ease-out forwards;
+}
+@keyframes bento-ripple {
+  to { transform: translate(-50%, -50%) scale(40); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bento-card {
+    transition: border-color 0.3s ease;
+  }
+}

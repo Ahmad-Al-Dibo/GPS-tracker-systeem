@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { useVehicleList, useOverview } from "@/lib/use-map-data";
 import { ErrorBanner } from "@/components/ui";
+import { BentoCard } from "@/components/bento-card";
 
 /* KPI-iconen (single-path, 24×24, lijnstijl — design-spec "small icon") */
 const KPI_PATHS = {
@@ -92,20 +93,28 @@ export default function OverviewPage() {
               { label: "Open alerts", value: overview.openEvents, d: KPI_PATHS.warn, iconBg: "bg-orange-500/10", iconTone: "text-orange-500", badge: overview.openEvents === 0 ? "GEEN" : "OPEN", badgeTone: overview.openEvents === 0 ? "bg-emerald-500/10 text-emerald-500" : "bg-red-500/10 text-red-400" },
               { label: "Open taken", value: overview.openTasks, d: KPI_PATHS.check, iconBg: "bg-violet-500/10", iconTone: "text-violet-400", badge: overview.openTasks === 0 ? "GEEN" : "OPEN", badgeTone: overview.openTasks === 0 ? "bg-emerald-500/10 text-emerald-500" : "bg-orange-500/10 text-orange-500" },
             ].map((k) => (
-              <div key={k.label} className="glass-panel flex items-center gap-3 p-4">
-                <span className={`flex h-10 w-10 flex-none items-center justify-center rounded-xl ${k.iconBg} ${k.iconTone}`}>
-                  <KpiIcon d={k.d} className="h-5 w-5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[11px] uppercase tracking-wide text-slate-400">{k.label}</p>
-                  <p className="font-mono text-2xl font-bold leading-tight text-slate-900">{k.value}</p>
+              <BentoCard
+                key={k.label}
+                className="glass-panel flex items-center gap-3 p-4"
+                glowColor="59, 130, 246"
+                particleCount={6}
+                spotlightRadius={220}
+              >
+                <div className="relative z-10 flex w-full items-center gap-3">
+                  <span className={`flex h-10 w-10 flex-none items-center justify-center rounded-xl ${k.iconBg} ${k.iconTone}`}>
+                    <KpiIcon d={k.d} className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] uppercase tracking-wide text-slate-400">{k.label}</p>
+                    <p className="font-mono text-2xl font-bold leading-tight text-slate-900">{k.value}</p>
+                  </div>
+                  <span
+                    className={`flex-none rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide ${k.badgeTone}`}
+                  >
+                    {k.badge}
+                  </span>
                 </div>
-                <span
-                  className={`flex-none rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide ${k.badgeTone}`}
-                >
-                  {k.badge}
-                </span>
-              </div>
+              </BentoCard>
             ))}
           </div>
 
@@ -138,7 +147,11 @@ export default function OverviewPage() {
 
       {/* Bento-grid (design-spec) — echte data: taken, meldingen, incidenten */}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
+        <BentoCard
+          className="rounded-3xl border border-slate-200 bg-white p-4"
+          glowColor="59, 130, 246"
+          particleCount={8}
+        >
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900">Onderhoudsverwachting</h2>
             <a href="/app/tasks" className="text-xs text-blue-600 hover:underline">
@@ -196,9 +209,13 @@ export default function OverviewPage() {
               </div>
             </>
           )}
-        </section>
+        </BentoCard>
 
-        <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
+        <BentoCard
+          className="rounded-3xl border border-slate-200 bg-white p-4"
+          glowColor="59, 130, 246"
+          particleCount={8}
+        >
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900">Meldingen &amp; incidenten</h2>
             <a href="/app/alerts" className="text-xs text-blue-600 hover:underline">
@@ -245,11 +262,15 @@ export default function OverviewPage() {
               </div>
             </>
           )}
-        </section>
+        </BentoCard>
 
         {/* Incident Pipeline (voorheen rechter kolom; Unit Inspector weggevallen
             omdat die alleen via kaartselectie gevuld werd) */}
-        <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm md:col-span-2 xl:col-span-1">
+        <BentoCard
+          className="rounded-3xl border border-slate-200 bg-white p-4 md:col-span-2 xl:col-span-1"
+          glowColor="59, 130, 246"
+          particleCount={8}
+        >
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900">Incident Pipeline</h2>
             <a href="/app/alerts" className="text-xs text-blue-600 hover:underline">
@@ -282,7 +303,7 @@ export default function OverviewPage() {
           ) : (
             <p className="py-4 text-center text-xs text-slate-400">Geen incidenten.</p>
           )}
-        </section>
+        </BentoCard>
       </div>
     </div>
   );
