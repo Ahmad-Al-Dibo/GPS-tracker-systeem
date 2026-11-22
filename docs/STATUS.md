@@ -23,7 +23,7 @@ Statussen: **DONE** (geverifieerd in code/productie) · **ACTIVE** (lopend) ·
 | Dashboard-KPI's + notificatie-bel + alerts-paginering | **DONE** | `test:map` ALLE SMOKES (laatst 2026-11-22) |
 | Security-hardening (rate-limits, IDOR, timing-safe login, races, validatie) | **DONE** | nginx 429 geverifieerd; zie `audits/CODE-REVIEW-2026-11-19.md` |
 | Backups (dagelijks, incl. uploads) + restore-drill | **DONE** | drill 2026-11-20: productie == hersteld |
-| Deploy-pipeline (build → swap → verify op Netcup VPS) | **DONE** | 6 succesvolle deploys |
+| Deploy-pipeline (build → swap → verify op Netcup VPS) | **DONE** | deploy 16 (2026-11-22); tar-checklist + rollback-filosofie vastgelegd in `RUNBOOK-NETCUP.md` ("Update-deploy") |
 
 ## ACTIVE / PLANNED — huidige ontwikkelrichting
 
@@ -95,3 +95,9 @@ Statussen: **DONE** (geverifieerd in code/productie) · **ACTIVE** (lopend) ·
   hangt aan de externe geocode-API (op sommige netwerken geblokkeerd) — bij
   herhaling groen. De kaarttegels komen van de CARTO-CDN (voyager); OSM's
   tileserver rate-limitte (429) en gaf lege tegels bij intensief testen.
+- **Deploy-les (2026-11-22, deploy16)**: de tar miste `teltonika/` → `gps-tcp`
+  crashte (MODULE_NOT_FOUND) en health meldde `degraded` terwijl web/jobs
+  wél draaiden. Hersteld vanuit de `.old`-backupsnap. Vaste checklist staat nu
+  in `RUNBOOK-NETCUP.md` §"Update-deploy": teltonika + scripts verplicht,
+  bouwen vóór swap, migrate als root (gps mag het env-bestand niet lezen),
+  health moet de **globale** `"status":"ok"` matchen (niet de subchecks).

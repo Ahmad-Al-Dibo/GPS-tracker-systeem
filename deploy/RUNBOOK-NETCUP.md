@@ -242,6 +242,57 @@ netcup heeft geen Storage Box. Opties:
 
 ---
 
+## Update-deploy (code-wijziging) — tar-checklist en werkwijze
+
+**Dit is de terugkerende cyclus voor elke nieuwe versie.** De vaste valkuilen
+staan erin verwerkt (incident 2026-11-22: deploy16).
+
+### 1. Tar met ALLE runtime-mappen
+
+```bash
+tar -czf /tmp/gps-deploy-<ref>.tar.gz \
+  --exclude=node_modules --exclude=.next --exclude=.git --exclude=.env \
+  --exclude=docs --exclude=android-location-agent --exclude=HARDWARE \
+  --exclude=certificates \
+  package.json package-lock.json next.config.ts tsconfig.json \
+  eslint.config.mjs src prisma public scripts deploy teltonika
+```
+
+**`teltonika/` is VERPLICHT** — `gps-tcp` draait uit
+`/opt/gps-tracking-system/teltonika/server.mjs`. Die map overslaan = gps-tcp
+crasht in een herstartlus en de health meldt `degraded`
+(`gpsTcpService: onbereikbaar`) terwijl de web-app "gewoon" draait.
+**`scripts/` is verPLICHT** — `gps-jobs` draait `tsx scripts/jobs.ts`.
+Even controleren na het uitpakken: `systemctl list-units 'gps-*'` → alle drie
+`active` voor je de swap doet.
+
+### 2. Bouwen vóór de swap, met automatische rollback
+
+```bash
+set -euo pipefail
+WORK=/opt/gps-deploy-$(date +%Y%m%d%H%M%S)
+mkdir -p "$WORK" && tar -xzf /tmp/gps-deploy-<ref>.tar.gz -C "$WORK"
+chown -R gps:gps "$WORK" && cd "$WORK"
+sudo -u gps npm ci
+# env: gps MAG /etc/gps-tracking/gps-web.env NIET lezen (root-only) →
+# migrate als root met geladen env; build krijgt env via sudo -E:
+set -a; . /etc/gps-tracking/gps-web.env; set +a
+npx prisma migrate deploy
+sudo -u gps -E npm run build        # build faalt? → Nog geen swap, productie draait door
+mv /opt/gps-tracking-system /opt/gps-tracking-system.old-<stamp>
+mv "$WORK" /opt/gps-tracking-system
+chown -R gps:gps /opt/gps-tracking-system
+systemctl restart gps-web gps-tcp gps-jobs
+sleep 5
+curl -s http://127.0.0.1:3000/api/health   # moet "status":"ok" (niet alleen de subchecks!)
+# bij falen: rm -rf app; mv old terug; restart; exit 1
+```
+
+Let op: de health-check moet de **globale** `"status":"ok"` matchen — een grep
+op `"status":"ok"` alleen vindt ook de subchecks en mist `degraded`.
+
+---
+
 ## Verschillen met het oude plan (samenvatting)
 
 | Onderdeel | Oud plan (Hetzner/Ubuntu) | Deze server (netcup/Debian) |
