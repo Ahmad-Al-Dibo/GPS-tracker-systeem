@@ -28,6 +28,35 @@ type Geofence = {
   createdAt: string;
 };
 
+const CIRCLE_MIN_M = 10;
+const CIRCLE_MAX_M = 25_000;
+
+/** Straal-netjes afremmen binnen de logische grenzen. */
+function clampRadius(m: number): number {
+  return Math.min(CIRCLE_MAX_M, Math.max(CIRCLE_MIN_M, Math.round(m)));
+}
+
+/** Cirkel → 64-hoek zodat opslaan, kaarten en regels ongewijzigd werken. */
+function circleToPolygon(
+  center: [number, number],
+  radiusM: number,
+  points = 64
+): [number, number][] {
+  const [lat, lon] = center;
+  const latR = radiusM / 111_320;
+  const lonR = radiusM / (111_320 * Math.cos((lat * Math.PI) / 180));
+  const out: [number, number][] = [];
+  for (let i = 0; i < points; i++) {
+    const a = (i / points) * 2 * Math.PI;
+    out.push([lat + latR * Math.sin(a), lon + lonR * Math.cos(a)]);
+  }
+  return out;
+}
+
+function formatRadius(m: number): string {
+  return m >= 1000 ? `${+(m / 1000).toFixed(2)} km` : `${m} m`;
+}
+
 export default function GeofencesPage() {
   const [me, setMe] = useState<{ role: string } | null>(null);
   const [fences, setFences] = useState<Geofence[]>([]);
@@ -43,6 +72,19 @@ export default function GeofencesPage() {
   const [coords, setCoords] = useState<[number, number][]>([]);
   // Kaart standaard verborgen (mobiel): knop toont/verbergt de tekenkaart
   const [mapVisible, setMapVisible] = useState(false);
+  // Tekenmodus: polygon (punten) of cirkel (middelpunt + straal)
+  const [drawMode, setDrawMode] = useState<"polygon" | "circle">("polygon");
+  const [circleCenter, setCircleCenter] = useState<[number, number] | null>(null);
+  const [circleRadiusM, setCircleRadiusM] = useState(250);
+  const [circleUnit, setCircleUnit] = useState<"m" | "km">("m");
+
+  // Effectieve polygon: cirkel → 64-hoek (bestaande pipeline ongewijzigd)
+  const effectiveCoords: [number, number][] =
+    drawMode === "circle"
+      ? circleCenter
+        ? circleToPolygon(circleCenter, circleRadiusM)
+        : []
+      : coords;
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [viewing, setViewing] = useState<Geofence | null>(null);
@@ -79,6 +121,10 @@ export default function GeofencesPage() {
       target.closest('input[aria-label="Plaats zoeken"]')
     )
       return;
+    if (drawMode === "circle") {
+      setCircleCenter(pos); // één middelpunt: opnieuw klikken vervangt het
+      return;
+    }
     setCoords((c) => [...c, pos]);
   }
 
@@ -87,8 +133,16 @@ export default function GeofencesPage() {
       setError("Naam is verplicht");
       return;
     }
-    if (coords.length < 3) {
-      setError("Teken minimaal 3 punten op de kaart voor een polygon");
+    if (drawMode === "circle" && !circleCenter) {
+      setError("Plaats eerst het middelpunt op de kaart (📍 Kaart tonen → klik)");
+      return;
+    }
+    if (effectiveCoords.length < 3) {
+      setError(
+        drawMode === "circle"
+          ? "Geen cirkel: plaats eerst het middelpunt op de kaart"
+          : "Teken minimaal 3 punten op de kaart voor een polygon"
+      );
       return;
     }
     setSaving(true);
@@ -102,7 +156,7 @@ export default function GeofencesPage() {
           notificationMessage: form.notificationMessage || null,
           notifyOnEnter: form.notifyOnEnter,
           notifyOnExit: form.notifyOnExit,
-          coordinates: JSON.stringify(coords),
+          coordinates: JSON.stringify(effectiveCoords),
         }),
       });
       if (!r.ok) {
@@ -119,6 +173,8 @@ export default function GeofencesPage() {
         notifyOnExit: false,
       });
       setCoords([]);
+      setCircleCenter(null);
+      setCircleRadiusM(250);
       void load();
     } finally {
       setSaving(false);
@@ -161,6 +217,9 @@ export default function GeofencesPage() {
               setShowForm(true);
               setCoords([]);
               setMapVisible(false);
+              setDrawMode("polygon");
+              setCircleCenter(null);
+              setCircleRadiusM(250);
               setError(null);
             }}
             className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
@@ -242,57 +301,182 @@ export default function GeofencesPage() {
             </label>
           </div>
 
-          {/* Polygon-tekenaar — dezelfde map-class als de kaartpagina (zoekveld, knoppen).
+          {/* Tekenaar — dezelfde map-class als de kaartpagina.
               Standaard verborgen: knop toont/verbergt de tekenkaart. */}
           <div className="mb-3">
-            <div className="mb-2 flex items-center justify-between">
+            <div className="relative z-30 mb-2 flex items-center justify-between gap-2">
               <p className="text-sm font-medium text-slate-700">Teken de zone op de kaart</p>
               <button
                 type="button"
                 onClick={() => setMapVisible((v) => !v)}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="min-h-[40px] shrink-0 rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
               >
                 {mapVisible ? "📍 Kaart verbergen" : "📍 Kaart tonen"}
+              </button>
+            </div>
+            {/* Modus: polygon (punten) of cirkel (middelpunt + straal) */}
+            <div className="mb-2 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setDrawMode("polygon")}
+                className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                  drawMode === "polygon"
+                    ? "border-blue-600 bg-blue-600 text-white"
+                    : "border-slate-300 text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                ◻ Polygon (punten)
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawMode("circle")}
+                className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                  drawMode === "circle"
+                    ? "border-blue-600 bg-blue-600 text-white"
+                    : "border-slate-300 text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                ◉ Cirkel (middelpunt + straal)
               </button>
             </div>
             {/* Teken-status + vorige/wis alles — zoals de vorige PolygonEditor */}
             <div className="mb-2 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
               <span className="font-medium text-slate-700">
-                {coords.length === 0 && "Klik op de kaart om punten te tekenen"}
-                {coords.length === 1 && "1 punt · klik nogmaals voor het volgende"}
-                {coords.length === 2 && "2 punten · nog minimaal 1 nodig voor polygon"}
-                {coords.length >= 3 && (
-                  <span className="text-green-600">
-                    ✓ Polygon gesloten ({coords.length} punten)
-                  </span>
+                {drawMode === "circle" ? (
+                  circleCenter ? (
+                    <span className="text-green-600">
+                      ◉ Cirkel klaar · straal {formatRadius(circleRadiusM)} (diameter{" "}
+                      {formatRadius(circleRadiusM * 2)})
+                    </span>
+                  ) : (
+                    "Klik op de kaart om het middelpunt te plaatsen"
+                  )
+                ) : (
+                  <>
+                    {coords.length === 0 && "Klik op de kaart om punten te tekenen"}
+                    {coords.length === 1 && "1 punt · klik nogmaals voor het volgende"}
+                    {coords.length === 2 && "2 punten · nog minimaal 1 nodig voor polygon"}
+                    {coords.length >= 3 && (
+                      <span className="text-green-600">
+                        ✓ Polygon gesloten ({coords.length} punten)
+                      </span>
+                    )}
+                  </>
                 )}
               </span>
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setCoords((c) => c.slice(0, -1))}
-                  disabled={coords.length === 0}
+                  onClick={() =>
+                    drawMode === "circle" ? setCircleCenter(null) : setCoords((c) => c.slice(0, -1))
+                  }
+                  disabled={drawMode === "circle" ? !circleCenter : coords.length === 0}
                   className="text-blue-600 hover:underline disabled:opacity-40"
                 >
                   ↩ Vorige
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCoords([])}
-                  disabled={coords.length === 0}
+                  onClick={() => {
+                    if (drawMode === "circle") {
+                      setCircleCenter(null);
+                      setCircleRadiusM(250);
+                    } else {
+                      setCoords([]);
+                    }
+                  }}
+                  disabled={drawMode === "circle" ? !circleCenter : coords.length === 0}
                   className="text-red-500 hover:underline disabled:opacity-40"
                 >
                   🗑 Wis alles
                 </button>
               </div>
             </div>
+
+            {/* Straalbediening (cirkelmodus): slider met logische min/max begrenzing */}
+            {drawMode === "circle" && (
+              <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <div className="flex flex-wrap items-end gap-3">
+                  <label className="text-xs text-slate-600">
+                    Straal ({circleUnit})
+                    <input
+                      type="number"
+                      min={circleUnit === "km" ? 0.01 : CIRCLE_MIN_M}
+                      max={circleUnit === "km" ? CIRCLE_MAX_M / 1000 : CIRCLE_MAX_M}
+                      step={circleUnit === "km" ? 0.01 : 10}
+                      value={
+                        circleUnit === "km" ? +(circleRadiusM / 1000).toFixed(3) : circleRadiusM
+                      }
+                      onChange={(e) =>
+                        setCircleRadiusM(
+                          clampRadius(
+                            circleUnit === "km"
+                              ? Number(e.target.value) * 1000
+                              : Number(e.target.value)
+                          )
+                        )
+                      }
+                      className="mt-1 w-32 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                    />
+                  </label>
+                  <label className="text-xs text-slate-600">
+                    Eenheid
+                    <select
+                      value={circleUnit}
+                      onChange={(e) => setCircleUnit(e.target.value as "m" | "km")}
+                      className="mt-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="m">meter</option>
+                      <option value="km">kilometer</option>
+                    </select>
+                  </label>
+                  <div className="basis-full">
+                    <div className="flex justify-between text-[10px] text-slate-400">
+                      <span>min 10 m</span>
+                      <span>max 25 km</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={CIRCLE_MIN_M}
+                      max={CIRCLE_MAX_M}
+                      step={10}
+                      value={circleRadiusM}
+                      onChange={(e) => setCircleRadiusM(Number(e.target.value))}
+                      className="w-full accent-blue-600"
+                      aria-label="Straal van de cirkel"
+                    />
+                  </div>
+                  <p className="basis-full text-xs text-slate-400">
+                    Straal {formatRadius(circleRadiusM)} · diameter{" "}
+                    {formatRadius(circleRadiusM * 2)} — sleep de schuifregelaar om de cirkel
+                    groter/kleiner te maken.
+                  </p>
+                </div>
+              </div>
+            )}
             {mapVisible && (
               <>
-                <div className="h-[340px]">
+                <div className="relative h-[340px]">
+                  {/* Sluitknop óp de kaart — altijd bereikbaar, ook als de
+                      kaart open is (rechtsonder, buiten de leaflet-controls) */}
+                  <button
+                    type="button"
+                    onClick={() => setMapVisible(false)}
+                    className="absolute bottom-2 right-2 z-[20] min-h-[40px] rounded-lg bg-white/95 px-3 py-2 text-xs font-semibold text-slate-700 shadow-md hover:bg-white"
+                  >
+                    ✕ Kaart sluiten
+                  </button>
                   <TrackingMap
                     vehicles={[]}
                     onMapClick={onDrawClick}
-                    drawPoints={coords}
+                    drawPoints={
+                      drawMode === "circle" ? (circleCenter ? [circleCenter] : []) : coords
+                    }
+                    drawCircle={
+                      drawMode === "circle" && circleCenter
+                        ? { center: circleCenter, radiusM: circleRadiusM }
+                        : null
+                    }
                   />
                 </div>
                 <p className="mt-2 text-xs text-slate-400">
@@ -303,44 +487,64 @@ export default function GeofencesPage() {
             )}
           </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              onClick={save}
-              disabled={saving || coords.length < 3 || !form.name.trim()}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-            >
-              {saving ? "Bezig…" : "Opslaan"}
-            </button>
-            <button
-              onClick={() => setShowForm(false)}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50"
-            >
-              Annuleren
-            </button>
-            <span className="text-xs text-slate-400">
-              {coords.length} punten getekend
-            </span>
-            {coords.length > 0 && (
+          {/* Opslaan-rij: sticky zodat de knop zichtbaar/klikbaar blijft
+              ook wanneer de (hoge) tekenkaart open staat. Boven de mobiele
+              bottom-nav (72px) gepositioneerd. */}
+          <div className="sticky bottom-[72px] z-30 mt-4 lg:bottom-3">
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white/95 px-2 py-2 backdrop-blur">
               <button
-                type="button"
-                onClick={() => setCoords([])}
-                className="ml-2 text-xs text-blue-600 hover:underline"
+                onClick={save}
+                disabled={saving || effectiveCoords.length < 3 || !form.name.trim()}
+                className="min-h-[40px] rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
               >
-                Wissen
+                {saving ? "Bezig…" : "Opslaan"}
               </button>
+              <button
+                onClick={() => setShowForm(false)}
+                className="min-h-[40px] rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50"
+              >
+                Annuleren
+              </button>
+              <span className="text-xs text-slate-400">
+                {drawMode === "circle"
+                  ? circleCenter
+                    ? `◉ cirkel (straal ${formatRadius(circleRadiusM)})`
+                    : "geen middelpunt"
+                  : `${coords.length} punten getekend`}
+              </span>
+              {(coords.length > 0 || circleCenter) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (drawMode === "circle") {
+                      setCircleCenter(null);
+                      setCircleRadiusM(250);
+                    } else {
+                      setCoords([]);
+                    }
+                  }}
+                  className="ml-2 text-xs text-blue-600 hover:underline"
+                >
+                  Wissen
+                </button>
+              )}
+            </div>
+            {!saving && (!form.name.trim() || effectiveCoords.length < 3) && (
+              <p className="mt-2 text-xs text-amber-600">
+                ⚠ Opslaan nog niet mogelijk:{" "}
+                {!form.name.trim() && "vul een naam in"}
+                {!form.name.trim() && effectiveCoords.length < 3 && " én "}
+                {effectiveCoords.length < 3 &&
+                  (drawMode === "circle"
+                    ? `plaats het middelpunt op de kaart${
+                        !mapVisible ? " — gebruik \u201c📍 Kaart tonen\u201d" : ""
+                      }`
+                    : `teken minimaal 3 punten op de kaart (nu ${coords.length})${
+                        !mapVisible ? " — gebruik \u201c📍 Kaart tonen\u201d" : ""
+                      }`)}
+              </p>
             )}
           </div>
-          {!saving && (coords.length < 3 || !form.name.trim()) && (
-            <p className="mt-2 text-xs text-amber-600">
-              ⚠ Opslaan nog niet mogelijk:{" "}
-              {!form.name.trim() && "vul een naam in"}
-              {!form.name.trim() && coords.length < 3 && " én "}
-              {coords.length < 3 &&
-                `teken minimaal 3 punten op de kaart (nu ${coords.length})${
-                  !mapVisible ? " — gebruik \u201c📍 Kaart tonen\u201d" : ""
-                }`}
-            </p>
-          )}
         </div>
       )}
 

@@ -25,6 +25,7 @@ type TaskValidation = {
   geocodeStatus: string;
   geocodeLabel: string | null;
   message: string | null;
+  radiusM: number;
   lastResult: string | null;
 };
 
@@ -110,6 +111,7 @@ export default function TasksPage() {
     geocodeStatus: "none" as "none" | "pending" | "valid" | "invalid",
     geocodeLabel: "",
     message: "",
+    radiusM: 150,
   });
   const geoSeqRef = useRef(0);
   const [showMap, setShowMap] = useState(false);
@@ -244,6 +246,7 @@ export default function TasksPage() {
                 geocodeStatus: "valid",
                 geocodeLabel: validation.geocodeLabel || null,
                 message: validation.message.trim() || null,
+                radiusM: validation.radiusM,
               }
             : null,
         }),
@@ -266,6 +269,7 @@ export default function TasksPage() {
         geocodeStatus: "none",
         geocodeLabel: "",
         message: "",
+        radiusM: 150,
       });
       void load();
     } catch {
@@ -527,6 +531,27 @@ export default function TasksPage() {
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400"
                 />
               </label>
+              <label className="mt-3 block max-w-[260px] text-sm text-slate-700">
+                Tolerantie — straal in meters
+                <input
+                  type="number"
+                  min={10}
+                  max={5000}
+                  step={10}
+                  value={validation.radiusM}
+                  onChange={(e) =>
+                    setValidation({
+                      ...validation,
+                      radiusM: Math.min(5000, Math.max(10, Number(e.target.value) || 150)),
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+              </label>
+              <p className="mt-1 text-xs text-slate-400">
+                Min <strong>10 m</strong> · max <strong>5.000 m (5 km)</strong> · standaard 150 m —
+                de auto telt als &quot;op locatie&quot; zolang de positie binnen deze cirkel valt.
+              </p>
             </div>
           )}
 
@@ -592,7 +617,7 @@ export default function TasksPage() {
                   ?.filter((v) => v.enabled && v.address)
                   .map((v) => (
                     <p key={v.id} className="mt-1 text-xs text-slate-600">
-                      📍 {v.atTime ?? "—"} · {v.address}
+                      📍 {v.atTime ?? "—"} · {v.address} · ±{v.radiusM} m
                       {v.lastResult === "violated" && (
                         <span className="font-medium text-red-500"> · ⚠ niet op locatie</span>
                       )}
