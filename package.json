@@ -19,6 +19,7 @@
     "test:locations": "tsx scripts/test-locations.mts",
     "test:map": "tsx scripts/test-map-smoke.mts",
     "test:mobile": "tsx scripts/test-mobile-drawer.mts",
+    "test:modals": "tsx scripts/test-modals.mts",
     "test:rules": "tsx scripts/test-rules.mts",
     "test:task-validation": "tsx scripts/test-task-validation.mts",
     "test:trackers": "tsx scripts/test-trackers.mts",

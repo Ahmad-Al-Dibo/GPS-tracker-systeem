@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ErrorBanner } from "@/components/ui";
+import { Modal } from "@/components/modal";
 import {
   CategoryBadges,
   EntityCategoryControls,
@@ -164,10 +165,9 @@ export default function VehiclesPage() {
         onError={setError}
       />
 
-      {/* Formulier */}
+      {/* Formulier — centrale modal (geen inline-uitklapper meer) */}
       {showForm && (
-        <div className="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm lg:p-5">
-          <h2 className="mb-4 font-semibold text-slate-900">Nieuw voertuig</h2>
+        <Modal open={showForm} onClose={() => setShowForm(false)} title="Nieuw voertuig">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {[
               { key: "name", label: "Naam *", ph: "Interne naam" },
@@ -230,7 +230,7 @@ export default function VehiclesPage() {
               Annuleren
             </button>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Tabel */}

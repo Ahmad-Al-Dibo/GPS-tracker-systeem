@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import TrackerDetailPanel from "@/components/trackers/tracker-detail";
 import { ErrorBanner, fieldClass, primaryButtonClass } from "@/components/ui";
+import { Modal } from "@/components/modal";
 import {
   CategoryBadges,
   EntityCategoryControls,
@@ -384,18 +385,21 @@ export default function TrackersPage() {
         </div>
       )}
 
-      {/* ── Handmatig apparaat (optioneel) ── */}
+      {/* ── Handmatig apparaat (optioneel) — centrale modal ── */}
       {showForm && (
-        <div className="mb-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg">
+        <Modal
+          open={showForm}
+          onClose={() => setShowForm(false)}
+          title="Handmatig apparaat registreren"
+        >
           <div className="border-b border-slate-100 bg-gradient-to-r from-blue-50 via-indigo-50/70 to-transparent px-5 py-4">
-            <h2 className="text-lg font-semibold text-slate-900">Handmatig apparaat registreren (optioneel)</h2>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="text-xs text-slate-500">
               Normaal gesproken NIET nodig: een nieuwe FMC920 registreert zichzelf bij zijn eerste
               data-zending. Gebruik dit formulier alleen om IMEI-gegevens vóór in te vullen of een
               apparaat meteen aan een bestaand voertuig te koppelen.
             </p>
           </div>
-          <div className="p-5">
+          <div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <label className="block">
                 <span className="mb-1 block text-sm font-medium text-slate-700">IMEI *</span>
@@ -477,7 +481,7 @@ export default function TrackersPage() {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* ── Hardware-installatieguide ── */}

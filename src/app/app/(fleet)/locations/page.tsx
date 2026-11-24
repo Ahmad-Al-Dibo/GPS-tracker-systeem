@@ -12,6 +12,7 @@ import {
 } from "@/lib/map-filters";
 import { parseGeofences } from "@/lib/map-data";
 import { ErrorBanner } from "@/components/ui";
+import { Modal } from "@/components/modal";
 import type {
   MapZone,
   MapLocation,
@@ -855,10 +856,12 @@ Tijdelijke locatie,"Stationsstraat 12, Enschede",temporary,2026-12-25T18:00:00,"
         <>
           {/* Formulier */}
           {showForm && (
-            <div ref={formRef} className="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm lg:p-5">
-              <h2 className="mb-4 font-semibold text-slate-900">
-                {editingId ? "Locatie bewerken" : "Nieuwe locatie"}
-              </h2>
+            <Modal
+              open={showForm}
+              onClose={() => setShowForm(false)}
+              title={editingId ? "Locatie bewerken" : "Nieuwe locatie"}
+            >
+              <div ref={formRef}>
 
               {/* Adres + geocoding */}
               <label className="text-sm font-medium text-slate-700">
@@ -992,7 +995,8 @@ Tijdelijke locatie,"Stationsstraat 12, Enschede",temporary,2026-12-25T18:00:00,"
                   Annuleren
                 </button>
               </div>
-            </div>
+              </div>
+            </Modal>
           )}
 
           {/* Filters + lijst */}

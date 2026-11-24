@@ -3,6 +3,7 @@
 // API Keys — light theme, mockup-stijl
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ErrorBanner } from "@/components/ui";
+import { Modal } from "@/components/modal";
 import { apiRequest, jsonRequest } from "@/lib/http";
 import { copyText as copyTextToClipboard } from "@/lib/clipboard";
 
@@ -120,10 +121,9 @@ export default function ApiKeysPage() {
         + Create API Key
       </button>
 
-      {/* Create form */}
+      {/* Create form — centrale modal */}
       {showCreate && (
-        <div className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="mb-3 font-semibold text-slate-900">Nieuwe API-key</h2>
+        <Modal open={showCreate} onClose={() => setShowCreate(false)} title="Nieuwe API-key">
           <label className="block text-sm text-slate-700">
             Label
             <input
@@ -144,7 +144,7 @@ export default function ApiKeysPage() {
               Annuleren
             </button>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Created key popup */}

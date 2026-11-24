@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { ErrorBanner } from "@/components/ui";
+import { Modal } from "@/components/modal";
 import { apiRequest, jsonRequest } from "@/lib/http";
 
 const TrackingMap = dynamic(() => import("@/components/tracking-map"), {
@@ -231,10 +232,9 @@ export default function GeofencesPage() {
 
       <ErrorBanner>{error}</ErrorBanner>
 
-      {/* Nieuw geofence formulier */}
+      {/* Nieuw geofence formulier — centrale modal */}
       {showForm && (
-        <div className="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm lg:p-5">
-          <h2 className="mb-4 font-semibold text-slate-900">Nieuwe geofence</h2>
+        <Modal open={showForm} onClose={() => setShowForm(false)} title="Nieuwe geofence">
           <div className="mb-4 grid gap-3 sm:grid-cols-3">
             <label className="text-sm text-slate-700">
               Naam *
@@ -545,7 +545,7 @@ export default function GeofencesPage() {
               </p>
             )}
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Bekijk-modus */}

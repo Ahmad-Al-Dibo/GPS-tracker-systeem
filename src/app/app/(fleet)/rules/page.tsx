@@ -3,6 +3,7 @@
 // Regels-pagina: iedereen mag bekijken; alleen admin maakt/bewerkt/verwijdert
 import { useCallback, useEffect, useState } from "react";
 import { ErrorBanner } from "@/components/ui";
+import { Modal } from "@/components/modal";
 
 type RuleCondition = {
   field: string;
@@ -320,10 +321,15 @@ export default function RulesPage() {
       <ErrorBanner>{error}</ErrorBanner>
 
       {showForm && (
-        <div className="mb-6 rounded-xl border border-slate-300 bg-white p-5">
-          <h2 className="mb-4 font-semibold">
-            {editing ? "Regel bewerken" : "Nieuwe regel"}
-          </h2>
+        <Modal
+          open={showForm}
+          onClose={() => {
+            setShowForm(false);
+            setEditing(null);
+            setError(null);
+          }}
+          title={editing ? "Regel bewerken" : "Nieuwe regel"}
+        >
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="text-sm">
               Naam *
@@ -548,7 +554,7 @@ export default function RulesPage() {
               Annuleren
             </button>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* overflow-x: mobiel schuift de tabel horizontaal i.p.v. de pagina breken */}

@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { ErrorBanner } from "@/components/ui";
+import { Modal } from "@/components/modal";
 import type { MapLocation } from "@/components/tracking-map";
 
 const TrackingMap = dynamic(() => import("@/components/tracking-map"), {
@@ -356,10 +357,9 @@ export default function TasksPage() {
         </div>
       )}
 
-      {/* Nieuw taak-formulier */}
+      {/* Taak-formulier — centrale modal */}
       {showForm && (
-        <div className="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm lg:p-5">
-          <h2 className="mb-4 font-semibold text-slate-900">Nieuwe taak</h2>
+        <Modal open={showForm} onClose={() => setShowForm(false)} title="Nieuwe taak">
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-sm text-slate-700 sm:col-span-2">
               Titel *
@@ -577,7 +577,7 @@ export default function TasksPage() {
               Annuleren
             </button>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Taken-lijst */}
