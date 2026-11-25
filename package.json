@@ -21,6 +21,7 @@
     "test:mobile": "tsx scripts/test-mobile-drawer.mts",
     "test:modals": "tsx scripts/test-modals.mts",
     "test:2fa": "tsx scripts/test-2fa.mts",
+    "test:dev-console": "tsx scripts/test-dev-console.mts",
     "test:rules": "tsx scripts/test-rules.mts",
     "test:task-validation": "tsx scripts/test-task-validation.mts",
     "test:trackers": "tsx scripts/test-trackers.mts",

@@ -139,8 +139,8 @@ function sign(userId: string, expiryMs: number, passwordHash: string): string {
     .digest("base64url");
 }
 
-export function createPendingToken(userId: string, passwordHash: string): string {
-  const expiry = Date.now() + TOKEN_TTL_MS;
+export function createPendingToken(userId: string, passwordHash: string, ttlMs = TOKEN_TTL_MS): string {
+  const expiry = Date.now() + ttlMs;
   return `${Buffer.from(userId).toString("base64url")}.${expiry}.${sign(userId, expiry, passwordHash)}`;
 }
 

@@ -1,12 +1,15 @@
 "use client";
 
-// Developer-pagina (admin-only): server-metrics, API-fouten en terminal-logs.
-// Databronnen: /api/dev/overview + /api/dev/logs (journalctl/nginx op de
-// Linux-server; in-app foutenring als fallback overal). Alleen-lezen hulpmiddel
-// voor beheer en debugging — geen wijzigende acties.
+// Developer-pagina (admin-only): server-metrics, request-logs met grafiek,
+// API-fouten, terminal-logs en een beveiligde serverterminal.
+// Databronnen: /api/dev/overview (metrics + in-memory request-ring),
+// /api/dev/logs (journalctl/nginx op de Linux-server; in-app foutenring als
+// fallback) en /api/dev/exec (allowlist-commando's na ontgrendeling).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ErrorBanner, fieldClass, primaryButtonClass, thClass, tdClass } from "@/components/ui";
 import { createZipBlob, downloadBlob } from "@/lib/zip";
+import { DevTerminal } from "@/components/dev/terminal";
+import type { RequestLogEntry } from "@/lib/logger";
 
 type Metrics = {
   collectedAt: string;
@@ -36,6 +39,23 @@ type AppErrorEntry = {
   message: string;
   fields: Record<string, unknown>;
 };
+
+type RequestStats = {
+  windowMinutes: number;
+  total: number;
+  problems: number;
+  topPaths: { path: string; count: number }[];
+  buckets: { minute: number; count: number; problems: number }[];
+};
+
+type DevTab = "overview" | "requests" | "logs" | "terminal";
+
+const TABS: { id: DevTab; label: string }[] = [
+  { id: "overview", label: "Overzicht" },
+  { id: "requests", label: "Requests" },
+  { id: "logs", label: "Logs" },
+  { id: "terminal", label: "Terminal" },
+];
 
 const POLL_METRICS_MS = 5_000;
 const POLL_ERRORS_MS = 15_000;
@@ -127,8 +147,80 @@ function toRows(d: {
   return [...nginx, ...app];
 }
 
+/** Balkgrafiek: verzoeken per minuut (SVG, geen chart-library).
+ *  Oranje balk = minuut met fouten/waarschuwingen; hover toont een tooltip. */
+function RequestChart({ buckets, windowMinutes }: { buckets: RequestStats["buckets"]; windowMinutes: number }) {
+  const max = Math.max(1, ...buckets.map((b) => b.count));
+  const W = 100;
+  const H = 100;
+  const bw = W / Math.max(buckets.length, 1);
+  return (
+    <div>
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="none"
+        className="h-44 w-full"
+        role="img"
+        aria-label={`Verzoeken per minuut (laatste ${windowMinutes} minuten)`}
+      >
+        {/* horizontale hulplijnen */}
+        {[0.25, 0.5, 0.75].map((f) => (
+          <line
+            key={f}
+            x1="0"
+            x2={W}
+            y1={H - f * H}
+            y2={H - f * H}
+            stroke="rgba(63,63,70,0.35)"
+            strokeWidth="0.4"
+          />
+        ))}
+        {buckets.map((b, i) => {
+          const bh = (b.count / max) * (H - 4);
+          const label = new Date(b.minute * 60_000).toLocaleTimeString("nl-NL", {
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+          return (
+            <rect
+              key={b.minute}
+              x={i * bw + 0.3}
+              y={H - bh}
+              width={Math.max(bw - 0.6, 0.4)}
+              height={bh}
+              fill={b.problems > 0 ? "#f97316" : "#3b82f6"}
+              opacity={0.85}
+            >
+              <title>{`${label} — ${b.count} verzoek(en)${b.problems ? ` · ${b.problems} fout/waarschuwing` : ""}`}</title>
+            </rect>
+          );
+        })}
+      </svg>
+      <div className="mt-1 flex justify-between font-mono text-[10px] text-slate-400">
+        <span>
+          {new Date((buckets[0]?.minute ?? 0) * 60_000).toLocaleTimeString("nl-NL", {
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
+        </span>
+        <span className="flex items-center gap-3">
+          <span className="flex items-center gap-1">
+            <span className="inline-block h-2 w-2 rounded-sm bg-blue-600" /> verzoeken
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="inline-block h-2 w-2 rounded-sm bg-orange-500" /> fout/waarschuwing
+          </span>
+        </span>
+        <span>nu</span>
+      </div>
+    </div>
+  );
+}
+
 export default function DevPage() {
   const [metrics, setMetrics] = useState<Metrics | null>(null);
+  const [requests, setRequests] = useState<{ recent: RequestLogEntry[]; stats: RequestStats } | null>(null);
+  const [tab, setTab] = useState<DevTab>("overview");
   const [errors, setErrors] = useState<{
     nginx: { available: boolean; reason?: string; errors: ApiErrorLine[] };
     app: { available: boolean; errors: AppErrorEntry[] };
@@ -154,8 +246,12 @@ export default function DevPage() {
 
   const loadMetrics = useCallback(async () => {
     try {
-      const d = (await fetchJson("/api/dev/overview")) as { metrics: Metrics };
+      const d = (await fetchJson("/api/dev/overview")) as {
+        metrics: Metrics;
+        requests?: { recent: RequestLogEntry[]; stats: RequestStats };
+      };
       setMetrics(d.metrics);
+      if (d.requests) setRequests(d.requests);
       setError(null);
     } catch (err) {
       if (err instanceof Error && err.message === "FORBIDDEN") setForbidden(true);
@@ -354,8 +450,27 @@ export default function DevPage() {
 
       {error && <ErrorBanner>{error}</ErrorBanner>}
 
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-1 w-fit rounded-xl border border-zinc-800 bg-[#0F0F12] p-1">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            aria-current={tab === t.id ? "page" : undefined}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
+              tab === t.id
+                ? "bg-blue-600 text-white shadow"
+                : "text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-100"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
       {/* ── Metrics ── */}
-      {metrics && (
+      {tab === "overview" && metrics && (
         <section aria-label="Servermetrics" className="space-y-3">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Meter
@@ -419,6 +534,121 @@ export default function DevPage() {
         </section>
       )}
 
+      {/* ── Requests: grafiek + recente verzoeken ── */}
+      {tab === "requests" && (
+        <section aria-label="Requests" className="space-y-3">
+          {requests ? (
+            <>
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                {[
+                  { label: "Verzoeken totaal", value: String(requests.recent.length), sub: "in geheugenring (max500)" },
+                  {
+                    label: `Laatste ${requests.stats.windowMinutes} min`,
+                    value: String(requests.stats.total),
+                    sub: "verzoeken in venster",
+                  },
+                  {
+                    label: "Fout / waarschuwing",
+                    value: String(requests.stats.problems),
+                    sub: requests.stats.problems > 0 ? "bekijk de Logs-tab" : "alles rustig",
+                    warn: requests.stats.problems > 0,
+                  },
+                  {
+                    label: "Meest aangeroepen",
+                    value: requests.stats.topPaths[0]?.count != null ? String(requests.stats.topPaths[0].count) : "—",
+                    sub: requests.stats.topPaths[0]?.path ?? "nog geen data",
+                  },
+                ].map((k) => (
+                  <div key={k.label} className="glass-panel p-4">
+                    <div className="text-[11px] uppercase tracking-wide text-slate-400">{k.label}</div>
+                    <div
+                      className={`mt-1 font-mono text-2xl font-bold ${k.warn ? "text-orange-500" : "text-slate-900"}`}
+                    >
+                      {k.value}
+                    </div>
+                    <div className="mt-0.5 truncate text-xs text-slate-500" title={k.sub}>
+                      {k.sub}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="glass-panel p-4">
+                <div className="mb-2 flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-slate-900">Verzoeken per minuut</h2>
+                  <span className="text-xs text-slate-400">
+                    laatste {requests.stats.windowMinutes} minuten · hover voor details
+                  </span>
+                </div>
+                <RequestChart
+                  buckets={requests.stats.buckets}
+                  windowMinutes={requests.stats.windowMinutes}
+                />
+              </div>
+
+              <div>
+                <h2 className="mb-2 text-sm font-semibold text-slate-900">
+                  Recent binnen ({requests.recent.length})
+                </h2>
+                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr>
+                        <th className={thClass}>Tijd</th>
+                        <th className={thClass}>Niveau</th>
+                        <th className={thClass}>Methode</th>
+                        <th className={thClass}>Pad</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {requests.recent.map((e, i) => (
+                        <tr key={`${e.ts}-${e.reqId ?? ""}-${i}`}>
+                          <td className={`${tdClass} whitespace-nowrap font-mono`}>
+                            {new Date(e.ts).toLocaleTimeString("nl-NL")}
+                          </td>
+                          <td className={tdClass}>
+                            <span
+                              className={`font-medium ${
+                                e.level === "error"
+                                  ? "text-red-600"
+                                  : e.level === "warn"
+                                    ? "text-amber-600"
+                                    : "text-slate-500"
+                              }`}
+                            >
+                              {e.level}
+                            </span>
+                          </td>
+                          <td className={tdClass}>{e.method ?? "—"}</td>
+                          <td className={`${tdClass} font-mono`}>
+                            {e.path ?? e.msg}
+                            {e.route ? <span className="text-slate-400"> ({e.route})</span> : null}
+                          </td>
+                        </tr>
+                      ))}
+                      {requests.recent.length === 0 && (
+                        <tr>
+                          <td className={`${tdClass} text-slate-400`} colSpan={4}>
+                            Nog geen requests gezien (sinds de laatste serverstart).
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          ) : (
+            <p className="text-sm text-slate-400">Request-data laden…</p>
+          )}
+        </section>
+      )}
+
+      {/* ── Terminal (extra verificatie vereist) ── */}
+      {tab === "terminal" && <DevTerminal />}
+
+      {tab === "logs" && (
+        <>
       {/* ── API-fouten (met filter-popup) ── */}
       <section aria-label="API-fouten" className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -650,6 +880,8 @@ export default function DevPage() {
           )}
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 }
