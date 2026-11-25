@@ -2,7 +2,7 @@
 // en de voertuigmarker heeft geen cirkel/achtergrond meer.
 import { chromium } from "playwright";
 
-const BASE = "http://localhost:3000";
+const BASE = process.env.BASE_URL ?? "http://localhost:3000";
 let failures = 0;
 function check(cond: boolean, msg: string) {
   if (cond) console.log(`OK: ${msg}`);

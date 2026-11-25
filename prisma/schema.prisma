@@ -113,6 +113,13 @@ model User {
   isActive     Boolean  @default(true) @map("is_active")
   createdAt    DateTime @default(now()) @map("created_at")
 
+  // Twee-factor-authenticatie (TOTP): secret wordt pas bewaard ná verificatie
+  // (tot die tijd staat het pending in de setup-flow), enabled zet de login
+  // tweede stap aan, backup-codes zijn SHA-256-hashes van eenmalige codes.
+  totpSecret      String?   @map("totp_secret")
+  totpEnabled     Boolean   @default(false) @map("totp_enabled")
+  totpBackupCodes String[]  @default([]) @map("totp_backup_codes")
+
   session       Session?
   apiKeys       ApiKey[]
   sources       IngestSource[]

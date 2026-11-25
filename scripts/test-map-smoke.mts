@@ -1,7 +1,7 @@
 // Tijdelijke map-smoke-test (Phase 1 step 3 verificatie)
 import { chromium } from "playwright";
 
-const BASE = "http://localhost:3000";
+const BASE = process.env.BASE_URL ?? "http://localhost:3000";
 
 function overlaps(
   a: { x: number; y: number; width: number; height: number },

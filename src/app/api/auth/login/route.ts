@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { loginSchema } from "@/lib/validation";
 import { createSession } from "@/lib/auth-session";
+import { createPendingToken } from "@/lib/two-fa";
 import { logger } from "@/lib/logger";
 import { logAudit } from "@/lib/audit";
 import { createRateLimiter } from "@/lib/rate-limit";
@@ -66,6 +67,18 @@ export async function POST(req: NextRequest) {
 
   limiter.clear(idKey);
   limiter.clear(ipKey);
+
+  // ── Twee-factor (TOTP) ──
+  // Wachtwoord klopt, maar als2FA aan staat krijgt de client géén sessie:
+  // alleen een pending-token (10 min geldig, getekend met de bcrypt-hash →
+  // niet zelf te forgeren). De sessie komt pas ná een geldige code via
+  // /api/auth/2fa/verify.
+  if (user.totpEnabled) {
+    const token = createPendingToken(user.id, user.passwordHash);
+    logger.info("login: 2FA required", { ip, userId: user.id });
+    await logAudit(user.id, "auth.login_2fa_pending", "user", user.id, { ip });
+    return NextResponse.json({ requires2FA: true, token });
+  }
 
   await createSession(user.id);
   logger.info("login succeeded", { ip, userId: user.id });

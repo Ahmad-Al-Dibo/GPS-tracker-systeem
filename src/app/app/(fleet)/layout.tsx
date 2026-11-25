@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useCallback, useRef } from "react";
 import ToastHost from "@/components/toast-stack";
 import ParallaxStarsBackground from "@/components/parallax-stars";
+import { Onboarding } from "@/components/onboarding";
 
 type NavItem = { href: string; label: string; icon: string };
 
@@ -431,6 +432,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     <div className="app-shell flex min-h-screen" data-role={viewRole}>
       {/* Sterrenhemel als vaste achtergrondlaag achter alle pagina's */}
       <ParallaxStarsBackground fixed speed={0.7} starOpacity={0.4} className="-z-10" />
+      {/* Eerste-login-flow:2FA-setup + korte rondleiding (eenmalig) */}
+      <Onboarding />
       <ToastHost />
       {/* Sidebar desktop */}
       <aside className="app-sidebar fixed inset-y-0 left-0 z-[100] hidden w-[280px] flex-col lg:flex">
