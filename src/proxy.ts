@@ -3,7 +3,7 @@
 // Publieke registratie is verwijderd — alleen admin-account via seed.
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { SESSION_COOKIE } from "@/lib/auth-session";
+import { SESSION_COOKIE, SESSION_TTL_MS } from "@/lib/auth-session";
 
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
@@ -59,6 +59,30 @@ export async function proxy(req: NextRequest) {
       return NextResponse.json({ error: "Sessie verlopen" }, { status: 401 });
     }
     return NextResponse.redirect(new URL("/login", req.url));
+  }
+
+  // ── Sliding expiration ──
+  // Een actieve gebruiker wordt verlengd zodra de helft van de TTL
+  // verstreken is (max1 verlenging per3,5 dagen per sessie) — zo logt een
+  // dagelijks gebruiker nooit zomaar uit, terwijl een inactieve sessie
+  // na7 dagen gewoon vervalt. DB én cookie worden samen verlengd, anders
+  // verdwijnt de cookie eerder dan de sessie.
+  const remaining = session.expiresAt.getTime() - Date.now();
+  if (remaining < SESSION_TTL_MS / 2) {
+    const newExpires = new Date(Date.now() + SESSION_TTL_MS);
+    await prisma.session.update({
+      where: { id: session.id },
+      data: { expiresAt: newExpires },
+    });
+    const resp = NextResponse.next();
+    resp.cookies.set(SESSION_COOKIE, session.id, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      expires: newExpires,
+    });
+    return resp;
   }
 
   // /app/users alleen admin

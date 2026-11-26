@@ -157,7 +157,7 @@ GPS-tracking-system/
 |---|---|---|---|
 | [prisma/schema.prisma](prisma/schema.prisma) | Volledig datamodel | `User`, `Session`, `ApiKey`, `IngestSource`, `IngestPoint`, `Person`, `VehiclePerson`, `Rule`, `RuleCondition`, `Event`, `EventPoint`, `Geofence`, `Task`, `Notification`, `Settings`, `AuditLog`, `JobRun`; enums `Role`, `EventStatus`, `Severity`, `TaskStatus` (incl. `overdue`), `JobRunStatus` | Nieuwe velden/relaties → daarna `prisma migrate dev` |
 | [src/proxy.ts](src/proxy.ts) | Route-guard vóór elke request in de matcher (`/app/*`, `/api/*`) | `proxy()`, `config.matcher`, `isPublic` | Nieuwe **publieke** routes toevoegen aan `isPublic`; beschermd is de default |
-| [src/lib/auth-session.ts](src/lib/auth-session.ts) | DB-sessies in httpOnly-cookie `gps_session_id` (TTL 12u, één sessie per gebruiker) | `SESSION_COOKIE`, `createSession()`, `revokeSession()`, `getAuth()`, `AuthContext` | Auth-mechaniek (cookie-naam, TTL) |
+| [src/lib/auth-session.ts](src/lib/auth-session.ts) | DB-sessies in httpOnly-cookie `gps_session_id` (TTL 7d + verlenging bij actief gebruik, max5 sessies per gebruiker) | `SESSION_COOKIE`, `SESSION_TTL_MS`, `MAX_SESSIONS_PER_USER`, `createSession()`, `revokeSession()`, `getAuth()`, `AuthContext` | Auth-mechaniek (cookie-naam, TTL) |
 | [src/lib/api-helpers.ts](src/lib/api-helpers.ts) | Autorisatie-guards voor route-handlers | `requireAuth()`, `requireAdmin()`, `jsonError()` | Nieuwe rollen/statussen |
 | [src/lib/api-keys.ts](src/lib/api-keys.ts) | API-keys: `gpta_` + 48 hex; opslaan als SHA-256 | `generateApiKey()`, `validateApiKey()`, `sha256()`, `API_KEY_PREFIX` | Key-formaat/hashing |
 | [src/lib/db.ts](src/lib/db.ts) | PrismaClient-singleton (hotreload-veilig) | `prisma` | Alleen bij Prisma-upgrades |
@@ -430,7 +430,7 @@ anders):
 | Symbol | Module | Doel | Aanroepers |
 |---|---|---|---|
 | `getAuth()` | `lib/auth-session.ts` | Sessie → `AuthContext \| null` | proxy? (nee — proxy leest DB direct), `/api/me`, `requireAuth` |
-| `createSession(userId)` | idem | Nieuwe sessie + cookie | login-route |
+| `createSession(userId)` | idem | Nieuwe sessie (max5 per gebruiker; oudste vervalt) + cookie | login-route |
 | `revokeSession(id)` | idem | Sessie verwijderen + cookie | logout-route |
 | `requireAuth()` / `requireAdmin()` | `lib/api-helpers.ts` | Guard met `{ auth, res }`-patroon | vrijwel elke route-handler |
 | `generateApiKey()` | `lib/api-keys.ts` | `{ raw, hash, prefix }` | `/api/keys` POST |

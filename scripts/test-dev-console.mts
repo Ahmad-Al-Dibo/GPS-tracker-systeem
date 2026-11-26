@@ -156,6 +156,9 @@ async function main() {
   await page.locator('button:has-text("Commando")').first().click();
   const dialog = page.locator('[role="dialog"]');
   await dialog.waitFor({ state: "visible", timeout: 15000 });
+  // Wacht tot de lijst daadwerkelijk gerenderd is (de state laadt
+  // async — direct tellen gaf0 en was een race).
+  await dialog.locator("code").first().waitFor({ state: "visible", timeout: 15000 });
   const cmdCount = await dialog.locator("code").count();
   check(cmdCount >= 8, `popup toont ${cmdCount} commando's met voorbeeld`);
   const hasExplain = await dialog.locator("text=uitleg te lezen").count();

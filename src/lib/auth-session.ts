@@ -4,7 +4,13 @@ import { randomUUID } from "crypto";
 import { prisma } from "@/lib/db";
 
 export const SESSION_COOKIE = "gps_session_id";
-export const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 uur
+// Sessieduur:7 dagen basis, met sliding expiration in de proxy — een
+// actieve gebruiker wordt bij elk verzoek verlengd zodat hij nooit midden
+// in het werk uitlogt; een inactieve sessie vervalt na7 dagen.
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 dagen
+// Maximaal zoveel gelijktijdige sessies per gebruiker (bv. laptop + telefoon).
+// De oudste sessie wordt verwijderd zodra het maximum bereikt is.
+export const MAX_SESSIONS_PER_USER = 5;
 
 export type AuthUser = {
   id: string;
@@ -22,23 +28,23 @@ export async function createSession(userId: string): Promise<void> {
   const sessionId = randomUUID();
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
 
-  await prisma.session.deleteMany({ where: { userId } });
-  try {
-    await prisma.session.create({
-      data: { id: sessionId, userId, expiresAt, lastHeartbeatAt: new Date() },
-    });
-  } catch (err) {
-    // Race: een parallelle login van dezelfde gebruiker kan de unieke
-    // userId-constraint raken (P2002). Eén herkansing na opnieuw wissen.
-    if ((err as { code?: string })?.code === "P2002") {
-      await prisma.session.deleteMany({ where: { userId } });
-      await prisma.session.create({
-        data: { id: sessionId, userId, expiresAt, lastHeartbeatAt: new Date() },
-      });
-    } else {
-      throw err;
-    }
+  // Maximaal MAX_SESSIONS_PER_USER gelijktijdige sessies (laptop, telefoon,
+  // tweede browser). De oudste wordt verwijderd — in plaats van voorheen
+  // ALLE sessies, waardoor een login op één apparaat het andere direct
+  // uitlogde ("elke keer moet ik opnieuw inloggen").
+  const existing = await prisma.session.findMany({
+    where: { userId },
+    orderBy: { expiresAt: "desc" },
+    select: { id: true },
+  });
+  if (existing.length >= MAX_SESSIONS_PER_USER) {
+    const stale = existing.slice(MAX_SESSIONS_PER_USER - 1).map((s) => s.id);
+    await prisma.session.deleteMany({ where: { id: { in: stale } } });
   }
+
+  await prisma.session.create({
+    data: { id: sessionId, userId, expiresAt, lastHeartbeatAt: new Date() },
+  });
 
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE, sessionId, {
