@@ -16,6 +16,10 @@ type ReportDef = {
   dateField?: string;
 };
 
+// B28: sane cap op rapport-queries (events/taken groeien doorlopend);
+// onbeperkte findMany's waren een geheugen/latency-risico.
+const REPORT_FETCH_CAP = 10_000;
+
 export async function GET(req: NextRequest) {
   const { auth, res } = await requireAuth();
   if (res) return res;
@@ -66,6 +70,8 @@ export async function GET(req: NextRequest) {
             vehicle: { select: { name: true, displayName: true } },
           },
           orderBy: { startTime: "desc" },
+          // B28: sane cap i.p.v. onbeperkte findMany (geheugen/latency).
+          take: REPORT_FETCH_CAP,
         });
         return events.map((e) => ({
           Voertuig: e.vehicle.displayName ?? e.vehicle.name,
@@ -100,6 +106,7 @@ export async function GET(req: NextRequest) {
         const sources = await prisma.ingestSource.findMany({
           where: { deletedAt: null, ...ownerFilter },
           orderBy: { name: "asc" },
+          take: REPORT_FETCH_CAP,
         });
         const now = Date.now();
         return sources.map((s) => {
@@ -128,6 +135,7 @@ export async function GET(req: NextRequest) {
         const sources = await prisma.ingestSource.findMany({
           where: { deletedAt: null, ...ownerFilter },
           orderBy: { name: "asc" },
+          take: REPORT_FETCH_CAP,
         });
         const now = Date.now();
         // Eén groupBy in plaats van een count per voertuig (B6-fix: N+1).
@@ -162,6 +170,7 @@ export async function GET(req: NextRequest) {
         const sources = await prisma.ingestSource.findMany({
           where: { deletedAt: null, ...ownerFilter },
           orderBy: { name: "asc" },
+          take: REPORT_FETCH_CAP,
         });
         return sources.map((s) => ({
           Voertuig: s.displayName ?? s.name,
@@ -206,6 +215,7 @@ export async function GET(req: NextRequest) {
             creator: { select: { username: true } },
           },
           orderBy: [{ priority: "desc" }, { dueDate: "asc" }],
+          take: REPORT_FETCH_CAP,
         });
         const now = Date.now();
         return tasks.map((t) => ({

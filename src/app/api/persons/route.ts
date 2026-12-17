@@ -22,6 +22,8 @@ export async function GET() {
   // Soft delete: verwijderde personen en gekoppelde verwijderde voertuigen tonen
   const persons = await prisma.person.findMany({
     where: { deletedAt: null },
+    // B28: sane cap i.p.v. onbeperkte findMany.
+    take: 1000,
     include: {
       categories: {
         where: { category: { ownerUserId: auth!.user.id } },
