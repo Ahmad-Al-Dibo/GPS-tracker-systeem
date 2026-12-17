@@ -70,19 +70,34 @@ export async function proxy(req: NextRequest) {
   const remaining = session.expiresAt.getTime() - Date.now();
   if (remaining < SESSION_TTL_MS / 2) {
     const newExpires = new Date(Date.now() + SESSION_TTL_MS);
-    await prisma.session.update({
-      where: { id: session.id },
-      data: { expiresAt: newExpires },
-    });
-    const resp = NextResponse.next();
-    resp.cookies.set(SESSION_COOKIE, session.id, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      expires: newExpires,
-    });
-    return resp;
+    // B30-fix: deze update stond niet in try/catch — een DB-fout tijdens
+    // verlenging brak de middleware. Nu graceful: verlenging wordt overgeslagen
+    // (en bij de volgende aanroep opnieuw geprobeerd); de sessie zelf is nog
+    // geldig, dus het verzoek gaat normaal door.
+    let extended = false;
+    try {
+      await prisma.session.update({
+        where: { id: session.id },
+        data: { expiresAt: newExpires },
+      });
+      extended = true;
+    } catch (err) {
+      console.error(
+        "[proxy] Sessie-verlenging mislukt:",
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+    if (extended) {
+      const resp = NextResponse.next();
+      resp.cookies.set(SESSION_COOKIE, session.id, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+        path: "/",
+        expires: newExpires,
+      });
+      return resp;
+    }
   }
 
   // /app/users alleen admin
