@@ -37,12 +37,39 @@ export async function GET(req: NextRequest, { params }: Params) {
   };
 
   // Range-ondersteuning (bv. pdf.js): byte-range van het bestand.
+  // RFC 7233: suffix-ranges ("bytes=-500" = laatste 500 bytes), 416 bij
+  // onvervulbare ranges, negeren bij syntaxfouten (B18-fix).
   const range = req.headers.get("range");
   if (range) {
     const m = range.match(/^bytes=(\d*)-(\d*)$/);
-    if (m) {
-      const start = m[1] ? Number(m[1]) : 0;
-      const end = m[2] ? Math.min(Number(m[2]), info.size - 1) : info.size - 1;
+    const syntacticallyValid = !!m && (m[1] !== "" || m[2] !== "");
+    if (syntacticallyValid) {
+      const unsatisfiable =
+        m![1] === ""
+          ? Number(m![2]) <= 0 || info.size === 0 // suffix 0 of leeg bestand
+          : Number(m![1]) >= info.size; // start voorbij EOF
+      if (unsatisfiable) {
+        return new Response(null, {
+          status: 416,
+          headers: {
+            "Content-Range": `bytes */${info.size}`,
+            "Accept-Ranges": "bytes",
+          },
+        });
+      }
+
+      let start: number;
+      let end: number;
+      if (m![1] === "") {
+        // Suffix-range: laatste N bytes (eerder abusievelijk de eerste N).
+        start = Math.max(0, info.size - Number(m![2]));
+        end = info.size - 1;
+      } else {
+        start = Number(m![1]);
+        end = m![2] !== "" ? Math.min(Number(m![2]), info.size - 1) : info.size - 1;
+        // last-byte-pos < first-byte-pos: ongeldige range → valt door naar
+        // de volledige 200-respons (Range negeren zoals RFC 7233 voorschrijft).
+      }
       if (Number.isFinite(start) && start <= end && start < info.size) {
         const buf = await readFile(filePath);
         return new Response(buf.subarray(start, end + 1), {

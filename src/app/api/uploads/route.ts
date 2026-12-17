@@ -6,7 +6,12 @@
 // (tenancy). Bestandsbytes gaan naar schijf (UPLOAD_DIR), alleen metadata in DB.
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { jsonError, requireAuth, resolveDocumentEntityAccess } from "@/lib/api-helpers";
+import {
+  jsonError,
+  requireAuth,
+  resolveDocumentEntityAccess,
+  resolveDocumentEntityAccessBatch,
+} from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { logger } from "@/lib/logger";
 import {
@@ -63,7 +68,35 @@ export async function POST(req: NextRequest) {
     return jsonError(`Bestand is te groot (max ${Math.round(MAX_FILE_BYTES / 1024 / 1024)} MB)`, 413);
   }
 
-  const form = await req.formData().catch(() => null);
+  // B31-fix: zonder content-length (chunked) werd de bovenstaande controle
+  // overgeslagen en laadde formData() de body onbeperkt in geheugen vóór
+  // file.size gecheckt werd. Nu een harde cap op de bytestroom zelf.
+  const contentType = req.headers.get("content-type") ?? "";
+  let form: FormData | null = null;
+  let bodyTooLarge = false;
+  let streamed = 0;
+  try {
+    const body = req.body
+      ? req.body.pipeThrough(
+          new TransformStream<Uint8Array, Uint8Array>({
+            transform(chunk, ctrl) {
+              streamed += chunk.byteLength;
+              if (streamed > MAX_FILE_BYTES + 1024 * 1024) {
+                bodyTooLarge = true;
+                ctrl.error(new Error("upload te groot"));
+              } else {
+                ctrl.enqueue(chunk);
+              }
+            },
+          })
+        )
+      : null;
+    form = await new Response(body, { headers: { "Content-Type": contentType } }).formData();
+  } catch {
+    if (bodyTooLarge) {
+      return jsonError(`Bestand is te groot (max ${Math.round(MAX_FILE_BYTES / 1024 / 1024)} MB)`, 413);
+    }
+  }
   if (!form) return jsonError("Ongeldig formulier (multipart verwacht)", 400);
 
   const entityType = String(form.get("entityType") ?? "");
@@ -144,11 +177,8 @@ export async function GET(req: NextRequest) {
   // Batch-variant (bv. tabelweergave): meerdere entiteiten in één verzoek.
   if (entityIds) {
     const ids = entityIds.split(",").filter(Boolean).slice(0, 100);
-    const allowedIds: string[] = [];
-    for (const eid of ids) {
-      const access = await resolveDocumentEntityAccess(entityType, eid, auth);
-      if (access) allowedIds.push(eid);
-    }
+    // B19-fix: één query per entityType i.p.v. een lus met 1-2 queries per id.
+    const allowedIds = await resolveDocumentEntityAccessBatch(entityType, ids, auth);
     const docs = await prisma.document.findMany({
       where: {
         entityType,

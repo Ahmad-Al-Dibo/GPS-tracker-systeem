@@ -113,6 +113,36 @@ export async function resolveDocumentEntityAccess(
   return null;
 }
 
+/** Batch-versie van resolveDocumentEntityAccess (audit B19): één findMany
+ * per entityType in plaats van 1-2 queries per id (100 ids was tot 200
+ * sequentiële queries). Retourneert de ids die toegankelijk zijn. */
+export async function resolveDocumentEntityAccessBatch(
+  entityType: string,
+  entityIds: string[],
+  auth: AuthContext
+): Promise<string[]> {
+  if (entityIds.length === 0) return [];
+  if (entityType === "vehicle") {
+    const vehicles = await prisma.ingestSource.findMany({
+      where: {
+        id: { in: entityIds },
+        deletedAt: null,
+        ...(auth.user.role === "admin" ? {} : { ownerUserId: auth.user.id }),
+      },
+      select: { id: true },
+    });
+    return vehicles.map((v) => v.id);
+  }
+  if (entityType === "person") {
+    const persons = await prisma.person.findMany({
+      where: { id: { in: entityIds }, deletedAt: null },
+      select: { id: true },
+    });
+    return persons.map((p) => p.id);
+  }
+  return [];
+}
+
 /** Afgeleide verificatiestatus voor apparaat-rijen (zonder IngestSource):
  *  - `revoked`    : ingetrokken door de beheerder;
  *  - `verified`   : gekoppeld aan een voertuig (admin-pairing);
