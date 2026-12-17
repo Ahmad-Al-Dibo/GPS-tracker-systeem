@@ -228,6 +228,13 @@ export async function DELETE(req: NextRequest, { params }: Params) {
   const { auth, res } = await requireAuth();
   if (res) return res;
 
+  // Eigenaarscontrole (IDOR-fix): dezelfde guard als GET/PATCH — een
+  // niet-admin mag alleen eigen voertuigen verwijderen; bulk-delete hanteert
+  // dezelfde regel (ownerFilter), enkelvoudig moest dit nog doen.
+  if (auth.user.role !== "admin" && existing.ownerUserId !== auth.user.id) {
+    return NextResponse.json({ error: "Geen toegang tot dit voertuig" }, { status: 403 });
+  }
+
   if (existing.deletedAt) {
     return NextResponse.json({ error: "Staat al in de prullenbak" }, { status: 409 });
   }

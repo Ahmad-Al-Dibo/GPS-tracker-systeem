@@ -14,6 +14,11 @@ export async function POST(_req: NextRequest, { params }: Params) {
   const vehicle = await prisma.ingestSource.findUnique({ where: { id } });
   if (!vehicle) return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
 
+  // Eigenaarscontrole (IDOR-fix): alleen eigen voertuigen herstellen (of admin).
+  if (auth.user.role !== "admin" && vehicle.ownerUserId !== auth.user.id) {
+    return NextResponse.json({ error: "Geen toegang tot dit voertuig" }, { status: 403 });
+  }
+
   if (!vehicle.deletedAt) {
     return NextResponse.json({ error: "Staat niet in de prullenbak" }, { status: 400 });
   }
