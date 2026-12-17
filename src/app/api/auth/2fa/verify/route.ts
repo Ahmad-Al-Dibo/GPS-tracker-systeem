@@ -59,8 +59,10 @@ export async function POST(req: NextRequest) {
 
   // Backup-code (eenmalig) óf TOTP-code
   const backupIndex = matchBackupCode(code, user.totpBackupCodes);
+  let backupCodesRemaining: number | null = null;
   if (backupIndex !== null) {
     const remaining = user.totpBackupCodes.filter((_, i) => i !== backupIndex);
+    backupCodesRemaining = remaining.length;
     await prisma.user.update({
       where: { id: user.id },
       data: { totpBackupCodes: remaining },
@@ -85,6 +87,8 @@ export async function POST(req: NextRequest) {
     username: user.username,
     role: user.role,
     usedBackupCode: backupIndex !== null,
-    backupCodesRemaining: backupIndex !== null ? user.totpBackupCodes.length : undefined,
+    // Restantal ná gebruik (B8-fix: het oude array-lengte gaf het aantal vóór
+    // gebruik terug → structureel 1 te veel).
+    backupCodesRemaining: backupCodesRemaining ?? undefined,
   });
 }
