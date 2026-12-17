@@ -8,6 +8,7 @@
 // Notificaties gaan naar alle admins + de eigenaar van het voertuig.
 // Wordt fire-and-forget aangeroepen vanuit de ingest-paden.
 import { prisma } from "@/lib/db";
+import { cached } from "@/lib/ttl-cache";
 
 export type GeoPoint = { latitude: number; longitude: number };
 
@@ -52,28 +53,35 @@ export async function checkGeofenceTransitions(input: {
   const { vehicleName, ownerUserId, prev, next } = input;
   if (!prev || (prev.latitude === next.latitude && prev.longitude === next.longitude)) return;
 
-  const geofences = await prisma.geofence.findMany({
-    where: {
-      isActive: true,
-      OR: [{ notifyOnEnter: true }, { notifyOnExit: true }],
-    },
-    select: {
-      id: true,
-      name: true,
-      coordinates: true,
-      notificationMessage: true,
-      notifyOnEnter: true,
-      notifyOnExit: true,
-    },
-  });
+  // B26: geofences + ontvangers veranderen zelden — 15s-cache voorkomt twee
+  // queries per GPS-punt (10 punten/s = 20 q/s zonder cache).
+  const geofences = await cached("geofence-notify:geofences", 15_000, () =>
+    prisma.geofence.findMany({
+      where: {
+        isActive: true,
+        OR: [{ notifyOnEnter: true }, { notifyOnExit: true }],
+      },
+      select: {
+        id: true,
+        name: true,
+        coordinates: true,
+        notificationMessage: true,
+        notifyOnEnter: true,
+        notifyOnExit: true,
+      },
+    })
+  );
   if (geofences.length === 0) return;
 
   // Ontvangers: alle admins + eigenaar (uniek).
-  const admins = await prisma.user.findMany({
-    where: { role: "admin" },
-    select: { id: true },
+  const adminIds = await cached("geofence-notify:admins", 15_000, async () => {
+    const admins = await prisma.user.findMany({
+      where: { role: "admin" },
+      select: { id: true },
+    });
+    return admins.map((a) => a.id);
   });
-  const recipients = new Set(admins.map((a) => a.id));
+  const recipients = new Set(adminIds);
   if (ownerUserId) recipients.add(ownerUserId);
   if (recipients.size === 0) return;
 

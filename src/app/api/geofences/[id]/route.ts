@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
+import { invalidateCache } from "@/lib/ttl-cache";
 import { z } from "zod";
 
 // Validatie vóór de Prisma-write (B5-fix): `coordinates` werd ongevalideerd
@@ -56,6 +57,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
 
   const updated = await prisma.geofence.update({ where: { id }, data: parsed.data });
+  invalidateCache("geofence-notify:geofences"); // B26-cache verversen
   await logAudit(auth.user.id, "geofence.updated", "geofence", id);
 
   return NextResponse.json({
@@ -74,6 +76,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   if (!existing) return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
 
   await prisma.geofence.delete({ where: { id } });
+  invalidateCache("geofence-notify:geofences"); // B26-cache verversen
   await logAudit(auth.user.id, "geofence.deleted", "geofence", id, { name: existing.name });
 
   return NextResponse.json({ ok: true });

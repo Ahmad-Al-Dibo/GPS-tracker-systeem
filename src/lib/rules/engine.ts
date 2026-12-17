@@ -1,6 +1,7 @@
 // Rule-engine: evalueert regels op basis van beschikbare GPS-data
 // Ondersteunt: snelheid, coördinaten, tijdstip, laatst-gezien, geofence
 import { prisma } from "@/lib/db";
+import { cached } from "@/lib/ttl-cache";
 import type {
   Rule,
   RuleCondition,
@@ -51,12 +52,16 @@ export function toSnapshot(source: IngestSource, now = Date.now()): TelemetrySna
   };
 }
 
-/** Laadt alle actieve regels met condities + geofence. */
+/** Laadt alle actieve regels met condities + geofence.
+ * B26: 15s-cache — de inhoud verandert zelden, terwijl er per GPS-punt
+ * (drie ingest-paden) een verse query werd gedaan. */
 export async function loadActiveRules(): Promise<RuleWithConditions[]> {
-  return prisma.rule.findMany({
-    where: { enabled: true },
-    include: { conditions: true, geofence: true },
-  });
+  return cached("rules:active", 15_000, () =>
+    prisma.rule.findMany({
+      where: { enabled: true },
+      include: { conditions: true, geofence: true },
+    })
+  );
 }
 
 /** Controleert of een tijdstip binnen de planning van een regel valt. */

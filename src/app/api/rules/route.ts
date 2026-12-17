@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth, requireAdmin } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
+import { invalidateCache } from "@/lib/ttl-cache";
 import { z } from "zod";
 
 // Operators die de rule-engine daadwerkelijk evalueert per veld (engine.ts
@@ -113,6 +114,7 @@ export async function POST(req: NextRequest) {
     include: { conditions: true },
   });
 
+  invalidateCache("rules:active"); // verse regels-cachelijst na aanmaken (B26)
   await logAudit(auth.user.id, "rule.created", "rule", rule.id, { name: rule.name });
 
   return NextResponse.json(

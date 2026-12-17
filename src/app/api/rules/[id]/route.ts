@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
+import { invalidateCache } from "@/lib/ttl-cache";
 import { z } from "zod";
 
 // Validatie vóór de Prisma-write (B5-fix): weekdays:"all", enabled:"ja" of
@@ -75,6 +76,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     data,
     include: { conditions: true },
   });
+  invalidateCache("rules:active"); // B26-cache verversen na wijziging
 
   await logAudit(auth.user.id, "rule.updated", "rule", id, { version: updated.version });
 
@@ -94,6 +96,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   if (!existing) return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
 
   await prisma.rule.delete({ where: { id } });
+  invalidateCache("rules:active"); // B26-cache verversen na verwijdering
   await logAudit(auth.user.id, "rule.deleted", "rule", id, { name: existing.name });
 
   return NextResponse.json({ ok: true });

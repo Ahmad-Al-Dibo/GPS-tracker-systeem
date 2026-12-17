@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth, requireAdmin } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
+import { invalidateCache } from "@/lib/ttl-cache";
 import { z } from "zod";
 
 const geofenceSchema = z.object({
@@ -61,6 +62,7 @@ export async function POST(req: NextRequest) {
       notifyOnExit: parsed.data.notifyOnExit ?? false,
     },
   });
+  invalidateCache("geofence-notify:geofences"); // B26-cache verversen
   await logAudit(auth.user.id, "geofence.created", "geofence", fence.id, { name: fence.name });
 
   return NextResponse.json(

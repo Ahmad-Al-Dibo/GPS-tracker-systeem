@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
+import { invalidateCache } from "@/lib/ttl-cache";
 import { z } from "zod";
 
 // Validatie vóór de Prisma-write (B5-fix): niet-bestaand userId gaf P2025 →
@@ -79,6 +80,8 @@ export async function PATCH(req: NextRequest) {
     data,
     select: { id: true, email: true, username: true, role: true, isActive: true },
   });
+  // Rolwijziging → ontvangerslijst geofence-notificaties verversen (B26).
+  if (role) invalidateCache("geofence-notify:admins");
 
   // Bij deactiveren: sessies intrekken
   if (isActive === false) {
