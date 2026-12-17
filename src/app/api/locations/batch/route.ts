@@ -39,9 +39,13 @@ export async function POST(req: NextRequest) {
   }
   const { items, skipDuplicates } = parsed.data;
 
-  // Bestaande adressen ophalen voor dedupe (niet-verwijderd)
+  // Bestaande adressen ophalen voor dedupe (niet-verwijderd) — tenancy (B10):
+  // niet-admins dedupen alleen tegen eigen rijen.
   const existing = await prisma.managedLocation.findMany({
-    where: { deletedAt: null },
+    where: {
+      deletedAt: null,
+      ...(auth.user.role === "admin" ? {} : { createdById: auth.user.id }),
+    },
     select: { name: true, address: true },
   });
   const existingKeys = new Set(existing.map(dedupeKey));

@@ -38,13 +38,17 @@ function serialize(l: {
 }
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { res } = await requireAuth();
+  const { auth, res } = await requireAuth();
   if (res) return res;
 
   const { id } = await params;
   const location = await prisma.managedLocation.findUnique({ where: { id } });
   if (!location || location.deletedAt) {
     return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
+  }
+  // Tenancy (B10): alleen eigenaar of admin.
+  if (auth.user.role !== "admin" && location.createdById !== auth.user.id) {
+    return NextResponse.json({ error: "Geen toegang tot deze locatie" }, { status: 403 });
   }
   return NextResponse.json(serialize(location));
 }
@@ -57,6 +61,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const existing = await prisma.managedLocation.findUnique({ where: { id } });
   if (!existing || existing.deletedAt) {
     return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
+  }
+  // Tenancy (B10): alleen eigenaar of admin mag wijzigen.
+  if (auth.user.role !== "admin" && existing.createdById !== auth.user.id) {
+    return NextResponse.json({ error: "Geen toegang tot deze locatie" }, { status: 403 });
   }
 
   const body = await req.json().catch(() => null);
@@ -100,6 +108,10 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   });
   if (!existing || existing.deletedAt) {
     return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
+  }
+  // Tenancy (B10): alleen eigenaar of admin mag verwijderen.
+  if (auth.user.role !== "admin" && existing.createdById !== auth.user.id) {
+    return NextResponse.json({ error: "Geen toegang tot deze locatie" }, { status: 403 });
   }
 
   // Soft delete; route-punten behouden hun snapshot (SetNull op locationId

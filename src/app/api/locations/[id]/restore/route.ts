@@ -13,6 +13,10 @@ export async function POST(_req: NextRequest, { params }: Params) {
   const { id } = await params;
   const location = await prisma.managedLocation.findUnique({ where: { id } });
   if (!location) return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
+  // Tenancy (B10): alleen eigenaar of admin mag herstellen.
+  if (auth.user.role !== "admin" && location.createdById !== auth.user.id) {
+    return NextResponse.json({ error: "Geen toegang tot deze locatie" }, { status: 403 });
+  }
   if (!location.deletedAt) {
     return NextResponse.json({ error: "Staat niet in de prullenbak" }, { status: 400 });
   }

@@ -40,7 +40,7 @@ function activeLocationWhere(now: Date): Prisma.ManagedLocationWhereInput {
 }
 
 export async function GET(req: NextRequest) {
-  const { res } = await requireAuth();
+  const { auth, res } = await requireAuth();
   if (res) return res;
 
   const url = new URL(req.url);
@@ -50,6 +50,9 @@ export async function GET(req: NextRequest) {
 
   const now = new Date();
   const where: Prisma.ManagedLocationWhereInput = {};
+  // Tenancy (B10): niet-admin ziet alleen eigen locaties; legacy-rijen zonder
+  // eigenaar (createdById null) zijn voorbehouden aan admins.
+  if (auth.user.role !== "admin") where.createdById = auth.user.id;
 
   if (status === "deleted") {
     where.deletedAt = { not: null };
