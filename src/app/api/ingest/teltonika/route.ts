@@ -293,10 +293,30 @@ export async function POST(req: NextRequest) {
       newest.t > 946684800000 &&
       newest.t < 4102444800000;
     const sampledAt = hasValidTs ? new Date(newest.t) : receivedAt;
+    // Eén normalisatie voor opslag, voertuig-update én SSE-publish (B20-fix):
+    // de schema-clamp [0,2000] m/s was te ruim (7200 km/u mogelijk) en de
+    // SSE-heading werd rauw meegestuurd (tot 65535°).
+    const speedMps =
+      newest.speedMps != null ? Math.min(Math.max(newest.speedMps, 0), 200) : null;
     // Heading naar IngestSource.lastHeading — de auto-icon draait ermee.
     // Geen heading in het record => laat de oude waarde staan.
     const sourceHeading =
       newest.heading != null ? ((Math.round(newest.heading) % 360) + 360) % 360 : null;
+
+    // Position-only update (geen afstand/lastCalc) — gebruikt bij
+    // out-of-order frames en bij een gefaalde afstandsberekening.
+    const positionOnly = () =>
+      prisma.ingestSource.update({
+        where: { id: vehicle.id },
+        data: {
+          latitude: newest.latitude,
+          longitude: newest.longitude,
+          speedMps,
+          sampledAt,
+          receivedAt,
+          ...(sourceHeading != null ? { lastHeading: sourceHeading } : {}),
+        },
+      });
 
     try {
       const { calculateDistanceDelta } = await import("@/lib/distance");
@@ -308,12 +328,20 @@ export async function POST(req: NextRequest) {
         newest.longitude,
         sampledAt
       );
-      await prisma.ingestSource.update({
-        where: { id: vehicle.id },
+      // B25-fix: conditional update — alleen bijwerken als dit frame NIEUWER is
+      // dan de laatste afstandsregistratie. Zo'n frame betekent dat een
+      // gelijktijdige batch al verwerkt is (row-lock + WHERE-herbeoordeling);
+      // zonder deze guard zou de tweede batch kilometers dubbel of verkeerd
+      // tellen (read-modify-write op lastCalc*).
+      const applied = await prisma.ingestSource.updateMany({
+        where: {
+          id: vehicle.id,
+          OR: [{ lastCalcAt: null }, { lastCalcAt: { lt: sampledAt } }],
+        },
         data: {
           latitude: newest.latitude,
           longitude: newest.longitude,
-          speedMps: newest.speedMps ?? null,
+          speedMps,
           sampledAt,
           receivedAt,
           ...(sourceHeading != null ? { lastHeading: sourceHeading } : {}),
@@ -326,18 +354,11 @@ export async function POST(req: NextRequest) {
           currentKm: { increment: delta.distanceM / 1000 },
         },
       });
+      if (applied.count === 0) {
+        await positionOnly();
+      }
     } catch {
-      await prisma.ingestSource.update({
-        where: { id: vehicle.id },
-        data: {
-          latitude: newest.latitude,
-          longitude: newest.longitude,
-          speedMps: newest.speedMps ?? null,
-          sampledAt,
-          receivedAt,
-          ...(sourceHeading != null ? { lastHeading: sourceHeading } : {}),
-        },
-      });
+      await positionOnly();
     }
 
     if (!vehicle.deletedAt) {
@@ -350,7 +371,7 @@ export async function POST(req: NextRequest) {
         ...vehicle,
         latitude: newest.latitude,
         longitude: newest.longitude,
-        speedMps: newest.speedMps ?? vehicle.speedMps,
+        speedMps: speedMps ?? vehicle.speedMps,
         sampledAt,
         receivedAt,
       };
@@ -370,13 +391,13 @@ export async function POST(req: NextRequest) {
         vehicleId: vehicle.id,
         latitude: newest.latitude,
         longitude: newest.longitude,
-        speedKmh: newest.speedMps != null ? Math.round(newest.speedMps * 3.6 * 10) / 10 : null,
-        moving: trackingState === "recent" && (newest.speedMps ?? 0) >= 1,
+        speedKmh: speedMps != null ? Math.round(speedMps * 3.6 * 10) / 10 : null,
+        moving: trackingState === "recent" && (speedMps ?? 0) >= 1,
         status: trackingState,
         statusLabel: signalStatusLabel(trackingState),
         sampledAt: sampledAt.toISOString(),
         receivedAt: receivedAt.toISOString(),
-        heading: newest.heading ?? null,
+        heading: sourceHeading,
         ownerUserId: vehicle.ownerUserId,
       });
     }
