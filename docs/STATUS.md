@@ -1,6 +1,6 @@
 # Projectstatus — taken & roadmap
 
-**Laatste bijgewerkt:** 2026-12-17 (volledige test-suite gedraaid — alle checks groen; test-drift hersteld in `test-trackers`, `test-trackers-ui`, `test-dedupe`, `test-ingest-edge`, `e2e-teltonika` (CRC-16/IBM); code-audit P1+9×P2 gefikst — zie taak 19; rapporten: `audits/2026-12-17-testrun-rapport.md`, `audits/2026-12-17-code-audit-duplicaties-en-fouten.md`, marktvergelijking (13 systemen) en logica/features (40 bevindingen + 12 voorstellen); branches `test/herstel-testdrift`, `audit/code-audit-2026-12-17`, `research/marktvergelijking`, `docs/logica-en-features`, `fix/audit-p1-p2` — alle gemerged)
+**Laatste bijgewerkt:** 2026-12-17 (volledige test-suite gedraaid — alle checks groen; test-drift hersteld in `test-trackers`, `test-trackers-ui`, `test-dedupe`, `test-ingest-edge`, `e2e-teltonika` (CRC-16/IBM); code-audit volledig verwerkt: P1 + 9×P2 + 22×P3 gefikst — zie taak 19; rapporten: `audits/2026-12-17-testrun-rapport.md`, `audits/2026-12-17-code-audit-duplicaties-en-fouten.md`, marktvergelijking (13 systemen) en logica/features (40 bevindingen + 12 voorstellen); branches `test/herstel-testdrift`, `audit/code-audit-2026-12-17`, `research/marktvergelijking`, `docs/logica-en-features`, `fix/audit-p1-p2`, `fix/audit-p3` — alle gemerged)
 **Dit bestand is de enige bron van waarheid** voor wat gedaan/lopend/gepland/
 geannuleerd is. Individuele documenten kunnen verouderde claims bevatten; bij
 tegenstrijdigheid wint dit bestand.
@@ -30,7 +30,7 @@ Statussen: **DONE** (geverifieerd in code/productie) · **ACTIVE** (lopend) ·
 | # | Taak | Status | Notitie |
 |---|---|---|---|
 | 1 | Rules-engine-fixes: `outside_hours` dode code, 0-truthiness, geofence enter/exit | **ACTIVE** | functioneel gebrek, geen security; `audits/CODE-REVIEW` #9/P1 |
-| 2 | Event-spam: cooldown verlengen + `processStaleEvents` aansluiten | **ACTIVE** | idem |
+| 2 | Event-spam: cooldown verlengen + `processStaleEvents` aansluiten | **ACTIVE** | idem; `processStaleEvents` aangesloten op de jobs-runner (2026-12-17, B16); cooldown-verlenging resteert |
 | 3 | Review #6: `event_id`-DoS + idempotentie (globale unieke constraint) | **PLANNED** | vraagt schema-wijziging |
 | 4 | Review #7: source-name squatting | **PLANNED** | idem |
 | 5 | Review #10: handmatige tracker wordt direct `verified` | **PLANNED** | semantiek-beslissing nodig |
@@ -47,7 +47,7 @@ Statussen: **DONE** (geverifieerd in code/productie) · **ACTIVE** (lopend) ·
 | 16 | RP002 financieel rapport (Word, eindtabel 10–80 apparaten) | **BLOCKED** | wacht op 3 aankoopbedragen van de klant |
 | 17 | Kaart/geofences-UX: geofences-pagina → TrackingMap (zoekveld, knoppen, fullscreen, zoom); auto-icoon met GPS-heading-rotatie (FMC920 `lastHeading`); MapSizeGuard (map laadt soms niet); geofence-meldingen met eigen meldingstekst (betreden/verlaten, SMS vrij); menu-uitbreiding (Kaart, Geofences, Regels, Locaties, Taken, Alerts, Rapportages); `/app/history`-pagina verwijderd (functionaliteit zit in HistoryPanel op de kaart) | **DONE** | 2026-11-21; commits `22f9563`; deploy 10 op VPS, productie-verifieerd (kaart 200, geofences-API werkend) |
 | 18 | Design "Industrial Dark" (fase A thema/shell + fase B KPI/bento/toasts) + dashboard zonder kaart/voertuigenlijst + ☰-drawer voertuigenlijst (mobiel) + sterrenhemel in layout + hydration/clipboard-fixes + kaart in standaardkleuren (voyager) | **DONE** | 2026-11-22; branch `feature/design-industrial-dark` (`ed430ae`…`72b886f` + dit); **nog niet gemerged/gedeployed** — wacht op akkoord |
-| 19 | Code-audit 2026-12-17 verwerken: **P1-IDOR** (`DELETE`/restore `/api/vehicles/[id]` zonder eigenaarscontrole) + 9× P2 (overview-tenancy-lek, regels op verouderde data, rule-engine-operators, N+1 reports, …) | **DONE** | 2026-12-17: alle 10 (B1–B10) gefikst op branch `fix/audit-p1-p2` (11 commits, incl. regressietests — authz 37/37); volledige suite opnieuw groen; resterende P3's (B11–B32) + duplicaties D1–D20 blijven geïnventariseerd in `audits/2026-12-17-code-audit-duplicaties-en-fouten.md` |
+| 19 | Code-audit 2026-12-17 verwerken: **P1-IDOR** (`DELETE`/restore `/api/vehicles/[id]` zonder eigenaarscontrole) + 9× P2 (overview-tenancy-lek, regels op verouderde data, rule-engine-operators, N+1 reports, …) + 22× P3 (B11–B32) | **DONE** | 2026-12-17: alle 32 fouten gefikst op branches `fix/audit-p1-p2` (12 commits) en `fix/audit-p3` (15 commits, incl. B22-besluit 015, B16-dode-code, B26-TTL-cache); volledige suite opnieuw groen; resterend: duplicaties D1–D20 + test-drift T2/T4 in `audits/2026-12-17-code-audit-duplicaties-en-fouten.md` |
 
 ## DONE — voltooide fase-plannen (verplaatst naar `planning/finished/`)
 
