@@ -1,6 +1,7 @@
 /**
  * Phase 2 scenario-tests (API-niveau):
- *  A — nieuwe Teltonika-IMEI → automatische registratie → data → positie bijgewerkt
+ *  A — nieuwe Teltonika-IMEI → auto-discovery als GpsDevice (pending,
+ *      ongekoppeld — GEEN fictief voertuig) → data → positie op apparaatrecord
  *  B — nieuwe mobiele tracker: enrolment → trackerKey → GPS → registratie
  *  C — bestaande tracker: extra data → geen duplicaat-record
  *  D — metadata/naam-wijziging sync + beheerdersvelden behouden
@@ -66,23 +67,23 @@ async function main() {
   });
   const hwBody = await hwPush.json();
   check(hwPush.status === 200 && hwBody.accepted === 1, `A1: nieuwe IMEI wordt geaccepteerd (kreeg ${hwPush.status}/${hwBody.accepted})`);
-  check(hwBody.vehicleLinked === true, "A2: tracker automatisch gekoppeld (geen quarantine)");
+  check(hwBody.vehicleLinked === false && hwBody.unlinked === true, "A2: nieuw apparaat blijft ongekoppeld (geen fictief voertuig)");
 
-  const hwSource = await prisma.ingestSource.findUnique({ where: { externalId: IMEI_A } });
-  check(!!hwSource, "A3: tracker-record aangemaakt met externalId = IMEI");
-  check(hwSource?.verificationStatus === "unverified", "A4: tracker is unverified (wacht op admin-pairing)");
-  check(hwSource?.sourceType === "hardware", "A5: sourceType = hardware");
-  check(hwSource?.latitude === 52.16 && hwSource?.longitude === 6.73, "A6: eerste positie opgeslagen");
-  check(hwSource?.firstSeenAt !== null, "A7: firstSeenAt gezet");
   const hwDevice = await prisma.gpsDevice.findUnique({ where: { imei: IMEI_A } });
-  check(!!hwDevice && hwDevice.vehicleId === hwSource?.id, "A8: GpsDevice sidecar gekoppeld aan tracker");
+  check(!!hwDevice, "A3: GpsDevice-record aangemaakt met imei = IMEI");
+  check(hwDevice?.status === "pending", "A4: apparaat is pending (wacht op admin-koppeling)");
+  check(hwDevice?.deviceType === "HARDWARE", "A5: deviceType = HARDWARE");
+  check(hwDevice?.lastLat === 52.16 && hwDevice?.lastLon === 6.73, "A6: eerste positie op apparaatrecord");
+  check(!!hwDevice?.lastSeenAt && hwDevice?.lastRecordCount === 1, "A7: lastSeenAt + recordCount gezet");
+  check(hwDevice?.vehicleId === null, "A8: apparaat niet gekoppeld (vehicleId null)");
+  check(hwBody.deviceId === hwDevice?.id, "A9: response-deviceId matcht DB-record");
 
-  // Zichtbaar in de kaart-/bronlijst
-  const sourcesRes = await fetch(`${BASE}/api/ingest/sources`, { headers: { Cookie: cookie } });
-  const sourcesBody = await sourcesRes.json();
+  // Zichtbaar in het device-dashboard
+  const devicesRes = await fetch(`${BASE}/api/devices`, { headers: { Cookie: cookie } });
+  const devicesBody = await devicesRes.json();
   check(
-    (sourcesBody.sources ?? []).some((s: { id: string }) => s.id === hwSource?.id),
-    "A9: tracker zichtbaar in /api/ingest/sources (dashboard)"
+    (devicesBody.devices ?? []).some((d: { id: string }) => d.id === hwDevice?.id),
+    "A10: apparaat zichtbaar in /api/devices (dashboard)"
   );
 
   // ── Scenario B: nieuwe mobiele tracker ──
@@ -158,7 +159,7 @@ async function main() {
   check(gps2.status === 200, "C1: tweede zending geaccepteerd");
   const mobileCount = await prisma.ingestSource.count({ where: { externalId: INSTALL_ID } });
   check(mobileCount === 1, `C2: geen duplicaat-record (kreeg ${mobileCount})`);
-  const hwCount = await prisma.ingestSource.count({ where: { externalId: IMEI_A } });
+  const hwCount = await prisma.gpsDevice.count({ where: { imei: IMEI_A } });
   check(hwCount === 1, `C3: hardware blijft ook uniek (kreeg ${hwCount})`);
 
   // ── Scenario D: metadata/naam-wijziging + admin-velden behouden ──
@@ -217,15 +218,17 @@ async function main() {
 
   // ── Scenario F: meerdere trackers, gescheiden posities ──
   console.log("\n— Scenario F: meerdere trackers —");
-  check(hwSource!.id !== mobileSource!.id, "F1: verschillende records voor hardware + mobiel");
-  const hwAfter = await prisma.ingestSource.findUnique({ where: { id: hwSource!.id } });
-  check(hwAfter?.latitude === 52.16, "F2: hardware-positie niet overschreven door mobiele data");
+  const hwAfter = await prisma.gpsDevice.findUnique({ where: { imei: IMEI_A } });
+  check(!!hwAfter && hwAfter.id === hwDevice!.id, "F1: hardware-apparaat bestaat nog onafhankelijk");
+  check(hwAfter?.lastLat === 52.16 && hwAfter?.lastLon === 6.73, "F2: hardware-positie niet overschreven door mobiele data");
   check(afterRename?.latitude === 52.12, "F3: mobiele positie onafhankelijk");
 
   // ── Opruimen ──
-  await prisma.ingestPoint.deleteMany({ where: { sourceId: { in: [hwSource!.id, mobileSource!.id] } } });
+  await prisma.ingestPoint.deleteMany({
+    where: { OR: [{ sourceId: mobileSource!.id }, { deviceId: hwDevice!.id }] },
+  });
   await prisma.gpsDevice.deleteMany({ where: { imei: IMEI_A } });
-  await prisma.ingestSource.deleteMany({ where: { id: { in: [hwSource!.id, mobileSource!.id] } } });
+  await prisma.ingestSource.deleteMany({ where: { id: mobileSource!.id } });
   await prisma.apiKey.deleteMany({ where: { label: `tracker-test-${stamp}` } });
   console.log("\nOpruimen: testdata verwijderd.");
 
