@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
+import { validateLocationWindow } from "@/lib/locations/window";
 import { z } from "zod";
 
 const locationUpdateSchema = z.object({
@@ -78,17 +79,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const nextExpires = d.expiresAt !== undefined ? (d.expiresAt ? new Date(d.expiresAt) : null) : existing.expiresAt;
   const nextStarts = d.startsAt !== undefined ? (d.startsAt ? new Date(d.startsAt) : null) : existing.startsAt;
 
-  if (nextType === "temporary" && !nextExpires) {
-    return NextResponse.json(
-      { error: "Tijdelijke locatie vereist een vervaldatum" },
-      { status: 400 }
-    );
-  }
-  if (nextStarts && nextExpires && nextStarts > nextExpires) {
-    return NextResponse.json(
-      { error: "Startdatum ligt na de vervaldatum" },
-      { status: 400 }
-    );
+  // Gedeelde venster-regels (D8) —zelfde als POST/batch, zonder
+  // future-eis: een bestaande verlopen locatie moet bewerkbaar blijven.
+  const windowError = validateLocationWindow({
+    type: nextType,
+    startsAt: nextStarts,
+    expiresAt: nextExpires,
+  });
+  if (windowError) {
+    return NextResponse.json({ error: windowError }, { status: 400 });
   }
 
   const updated = await prisma.managedLocation.update({ where: { id }, data: d });

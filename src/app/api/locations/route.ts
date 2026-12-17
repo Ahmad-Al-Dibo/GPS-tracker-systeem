@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
+import { validateLocationWindow } from "@/lib/locations/window";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 
@@ -53,6 +54,8 @@ export async function GET(req: NextRequest) {
   // Tenancy (B10): niet-admin ziet alleen eigen locaties; legacy-rijen zonder
   // eigenaar (createdById null) zijn voorbehouden aan admins.
   if (auth.user.role !== "admin") where.createdById = auth.user.id;
+  // B28: offset-ondersteuning naast de bestaande take(500).
+  const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0) || 0);
 
   if (status === "deleted") {
     where.deletedAt = { not: null };
@@ -89,6 +92,7 @@ export async function GET(req: NextRequest) {
     where,
     orderBy: { updatedAt: "desc" },
     take: 500,
+    skip: offset,
   });
 
   return NextResponse.json({
@@ -122,27 +126,17 @@ export async function POST(req: NextRequest) {
   }
   const d = parsed.data;
 
-  // Backend-regels: temporary vereist expiresAt in de toekomst; startsAt <= expiresAt
-  const now = Date.now();
-  if (d.type === "temporary") {
-    if (!d.expiresAt) {
-      return NextResponse.json(
-        { error: "Tijdelijke locatie vereist een vervaldatum" },
-        { status: 400 }
-      );
-    }
-    if (new Date(d.expiresAt).getTime() <= now) {
-      return NextResponse.json(
-        { error: "Vervaldatum moet in de toekomst liggen" },
-        { status: 400 }
-      );
-    }
-  }
-  if (d.startsAt && d.expiresAt && new Date(d.startsAt) > new Date(d.expiresAt)) {
-    return NextResponse.json(
-      { error: "Startdatum ligt na de vervaldatum" },
-      { status: 400 }
-    );
+  // Backend-regels: temporary vereist expiresAt; venster-consistentie (D8)
+  const windowError = validateLocationWindow(
+    {
+      type: d.type,
+      startsAt: d.startsAt ? new Date(d.startsAt) : null,
+      expiresAt: d.expiresAt ? new Date(d.expiresAt) : null,
+    },
+    { requireFutureExpiry: true }
+  );
+  if (windowError) {
+    return NextResponse.json({ error: windowError }, { status: 400 });
   }
 
   const location = await prisma.managedLocation.create({

@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { dedupeKey } from "@/lib/locations/import";
+import { validateLocationWindow } from "@/lib/locations/window";
 import { z } from "zod";
 
 const batchItemSchema = z.object({
@@ -18,6 +19,7 @@ const batchItemSchema = z.object({
   startsAt: z.string().datetime({ offset: true }).nullable().optional(),
   expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
+  color: z.string().trim().max(20).nullable().optional(),
 });
 
 const batchSchema = z.object({
@@ -54,6 +56,26 @@ export async function POST(req: NextRequest) {
   const toCreate: typeof items = [];
   let duplicates = 0;
 
+  // Venster-regels vóór het aanmaken (B32-fix): de batch-route kende de
+  // temporary-eisen niet → temporary locaties zonder vervaldatum kwamen als
+  // "permanent actief" in de DB. Zelfde regels als POST /api/locations.
+  for (const item of items) {
+    const windowError = validateLocationWindow(
+      {
+        type: item.type,
+        startsAt: item.startsAt ? new Date(item.startsAt) : null,
+        expiresAt: item.expiresAt ? new Date(item.expiresAt) : null,
+      },
+      { requireFutureExpiry: true }
+    );
+    if (windowError) {
+      return NextResponse.json(
+        { error: `Ongeldige locatie "${item.name}": ${windowError}` },
+        { status: 400 }
+      );
+    }
+  }
+
   for (const item of items) {
     const key = dedupeKey(item);
     if (existingKeys.has(key) || seen.has(key)) {
@@ -86,6 +108,7 @@ export async function POST(req: NextRequest) {
             startsAt: item.startsAt ? new Date(item.startsAt) : null,
             expiresAt: item.expiresAt ? new Date(item.expiresAt) : null,
             notes: item.notes ?? null,
+            color: item.color ?? null,
             createdById: auth.user.id,
           },
         })
