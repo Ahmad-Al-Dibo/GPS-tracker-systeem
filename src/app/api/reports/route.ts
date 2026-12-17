@@ -130,20 +130,20 @@ export async function GET(req: NextRequest) {
           orderBy: { name: "asc" },
         });
         const now = Date.now();
-        const rows: ReportRow[] = [];
-        for (const s of sources) {
-          const pointCount = await prisma.ingestPoint.count({
-            where: { sourceId: s.id },
-          });
-          rows.push({
-            Voertuig: s.displayName ?? s.name,
-            Bron: s.trackerSource ?? "app",
-            LaatstGezien: s.receivedAt.toISOString(),
-            "Leeftijd(s)": Math.floor((now - s.receivedAt.getTime()) / 1000),
-            "GPS-punten": pointCount,
-          });
-        }
-        return rows;
+        // Eén groupBy in plaats van een count per voertuig (B6-fix: N+1).
+        const counts = await prisma.ingestPoint.groupBy({
+          by: ["sourceId"],
+          where: { sourceId: { in: sources.map((s) => s.id) } },
+          _count: { _all: true },
+        });
+        const countBySource = new Map(counts.map((c) => [c.sourceId, c._count._all]));
+        return sources.map((s) => ({
+          Voertuig: s.displayName ?? s.name,
+          Bron: s.trackerSource ?? "app",
+          LaatstGezien: s.receivedAt.toISOString(),
+          "Leeftijd(s)": Math.floor((now - s.receivedAt.getTime()) / 1000),
+          "GPS-punten": countBySource.get(s.id) ?? 0,
+        }));
       },
     },
 
