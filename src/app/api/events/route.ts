@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
+import { parseLimit } from "@/lib/http";
 
 export async function GET(req: NextRequest) {
   const { auth, res } = await requireAuth();
@@ -13,7 +14,7 @@ export async function GET(req: NextRequest) {
   const vehicleId = url.searchParams.get("vehicleId");
   const from = url.searchParams.get("from");
   const to = url.searchParams.get("to");
-  const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? 50)));
+  const limit = parseLimit(url.searchParams.get("limit"), 50, 1, 200);
   const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0) || 0);
 
   const where: Record<string, unknown> = {};
@@ -35,7 +36,11 @@ export async function GET(req: NextRequest) {
       where: { ownerUserId: auth.user.id, deletedAt: null },
       select: { id: true },
     });
-    where.vehicleId = { in: ownSources.map((s) => s.id) };
+    const ownIds = ownSources.map((s) => s.id);
+    // B12-fix: de eigen-scope mocht de expliciete ?vehicleId-filter niet
+    // overschrijven — nu samengevoegd (specifieke filter blijft werken en
+    // wordt tegelijk begrensd tot eigen voertuigen).
+    where.vehicleId = vehicleId ? { in: ownIds, equals: vehicleId } : { in: ownIds };
   }
 
   const events = await prisma.event.findMany({

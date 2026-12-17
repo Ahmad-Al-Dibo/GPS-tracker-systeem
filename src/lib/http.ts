@@ -36,3 +36,17 @@ export function jsonRequest(
     body: JSON.stringify(body),
   };
 }
+
+/** Parse een ?limit-parameter veilig (B11-fix): niet-numerieke waarden zoals
+ * `?limit=abc` gaven `NaN` → Prisma-validatiefout → HTTP 500. Valt terug op
+ * `fallback` en clamp't naar [min, max]. */
+export function parseLimit(
+  raw: string | null,
+  fallback: number,
+  min = 1,
+  max = 100
+): number {
+  const n = Number(raw ?? fallback);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(Math.max(Math.floor(n), min), max);
+}

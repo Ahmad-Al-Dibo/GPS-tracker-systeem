@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
+import { parseLimit } from "@/lib/http";
 
 export async function GET(req: NextRequest) {
   const { auth, res } = await requireAuth();
@@ -9,7 +10,7 @@ export async function GET(req: NextRequest) {
 
   const url = new URL(req.url);
   const unreadOnly = url.searchParams.get("unread") === "1";
-  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") ?? 30)));
+  const limit = parseLimit(url.searchParams.get("limit"), 30, 1, 100);
 
   const notifications = await prisma.notification.findMany({
     where: {
