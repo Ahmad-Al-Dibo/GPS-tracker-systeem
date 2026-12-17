@@ -67,7 +67,16 @@ const PRESETS = [
 
 function presetRange(key: string): { from: string; to: string } {
   const now = new Date();
-  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  // B17-fix: lokale YYYY-MM-DD in plaats van toISOString() (UTC). Tussen 00:00
+  // en 01:00 lokale tijd leverde "vandaag" gisteren op en begon "deze maand"
+  // op de laatste dag van de vorige maand. Zelfde en-CA-formatter als
+  // lib/jobs/schedule.ts (localDateKey).
+  const iso = (d: Date) =>
+    new Intl.DateTimeFormat("en-CA", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(d);
   switch (key) {
     case "today":
       return { from: iso(now), to: iso(now) };
@@ -76,6 +85,7 @@ function presetRange(key: string): { from: string; to: string } {
     case "30d":
       return { from: iso(new Date(now.getTime() - 30 * 86400_000)), to: iso(now) };
     case "month":
+      // Lokale (niet UTC) eerste dag van de maand.
       return {
         from: iso(new Date(now.getFullYear(), now.getMonth(), 1)),
         to: iso(now),
