@@ -147,6 +147,9 @@ model Session {
   // Geen unieke constraint op userId: meerdere apparaten mogen tegelijk
   // ingelogd zijn (max5, zie createSession). Lookups gaan op id.
   userId          String    @map("user_id") @db.Uuid
+  /// LEGACY (B16): alleen bij creatie geschreven, nooit bijgewerkt — de
+  /// sliding expiration in src/proxy.ts gebruikt `expiresAt`. Kolom blijft
+  /// staan (verwijderen = schema-migratie); niet meer gebruiken.
   lastHeartbeatAt DateTime? @map("last_heartbeat_at")
   expiresAt       DateTime  @map("expires_at")
   revokedAt       DateTime? @map("revoked_at")

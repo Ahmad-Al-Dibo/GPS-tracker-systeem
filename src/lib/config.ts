@@ -16,7 +16,6 @@ export const FRESH_OFFLINE_S = envInt("FRESH_OFFLINE_S", 900);
 export const DEVICE_ONLINE_S = envInt("DEVICE_ONLINE_S", 7200);
 export const DEVICE_OFFLINE_S = envInt("DEVICE_OFFLINE_S", 21600);
 
-// --- Legacy (nog in gebruik door presence.ts / oude routes) -------------------
-export const OFFLINE_AFTER_MS = 75_000;
-export const HEARTBEAT_INTERVAL_MS = 20_000;
-export const STALE_MS = 90_000;
+// (B16-opruiming: de legacy-constanten OFFLINE_AFTER_MS, HEARTBEAT_INTERVAL_MS
+//  en STALE_MS zijn verwijderd — ze werden nergens meer gebruikt; hetzelfde
+//  geldt voor src/lib/presence.ts.)

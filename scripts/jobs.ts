@@ -11,6 +11,7 @@
  */
 import { runDueJobs, JOB_DEADLINE_CHECK } from "@/lib/jobs/runner";
 import { runRetentionCleanup } from "@/lib/jobs/retention";
+import { processStaleEvents } from "@/lib/rules/events";
 import { prisma } from "@/lib/db";
 
 const INTERVAL_MS = 60_000;
@@ -60,6 +61,14 @@ async function runOnce(label: string): Promise<{ failed: number }> {
   } catch (err) {
     failed += 1;
     console.error(`[jobs] ${label}: onverwachte fout:`, err);
+  }
+  // B16/STATUS-taak 2: processStaleEvents stond nooit aan — nu aangesloten
+  // (sluit open events zodra het voertuig weer vers rapporteert).
+  try {
+    await processStaleEvents();
+  } catch (err) {
+    failed += 1;
+    console.error(`[jobs] ${label}: processStaleEvents mislukt:`, err);
   }
   await runRetentionSlot(label);
   return { failed };
