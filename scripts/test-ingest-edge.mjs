@@ -39,6 +39,21 @@ const mk = (ts, lat, lon) => ({
   speedMps: 1, satellites: 8, priority: 0, io: [{ id: 239, value: 1 }],
 });
 
+// ── Setup: dedupe/timestamps gelden alleen bij het opslaan van punten, en dat
+// gebeurt alleen bij een aan een voertuig gekoppeld apparaat. Koppel het
+// apparaat daarom tijdelijk aan een eigen fixture-voertuig. ──
+let dev = await prisma.gpsDevice.findUnique({ where: { imei: IMEI } });
+if (!dev) {
+  dev = await prisma.gpsDevice.create({
+    data: { imei: IMEI, deviceType: "HARDWARE", status: "pending", protocol: "codec8e" },
+  });
+}
+const prevVehicleId = dev.vehicleId;
+const fixture = await prisma.ingestSource.create({
+  data: { name: `edge-fixture-${NOW}`, sourceType: "hardware", externalId: `edge-${NOW}` },
+});
+await prisma.gpsDevice.update({ where: { id: dev.id }, data: { vehicleId: fixture.id } });
+
 // 1) identieke timestamp, andere inhoud
 const r1 = await push([mk(T, 52.1, 6.1), mk(T, 52.2, 6.2)]);
 check("zelfde-ts, andere inhoud -> 2 records opgeslagen",
@@ -78,13 +93,17 @@ check("originele GPS-timestamps bewaard",
 
 // opruimen: eigen testrecords + device-state herstellen
 for (const r of rows) await prisma.ingestPoint.delete({ where: { id: r.id } }).catch(() => {});
-const dev = await prisma.gpsDevice.findUnique({ where: { imei: IMEI } });
-if (dev) {
-  await prisma.gpsDevice.update({
-    where: { id: dev.id },
-    data: { lastFixAt: null, lastLat: null, lastLon: null, lastSpeedMps: null },
-  });
-}
+await prisma.gpsDevice.update({
+  where: { id: dev.id },
+  data: {
+    vehicleId: prevVehicleId,
+    lastFixAt: null,
+    lastLat: null,
+    lastLon: null,
+    lastSpeedMps: null,
+  },
+});
+await prisma.ingestSource.deleteMany({ where: { id: fixture.id } });
 await prisma.$disconnect();
 
 console.log(failures === 0 ? "\nWP4-INGEST-TESTS GESLAAGD" : `\n${failures} WP4-TESTS MISLUKT`);
