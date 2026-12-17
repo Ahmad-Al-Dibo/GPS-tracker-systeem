@@ -148,21 +148,33 @@ export async function POST(req: NextRequest) {
       installId
     );
 
-    const created = await prisma.ingestSource.create({
-      data: {
-        name,
-        displayName: deviceName ?? null,
-        externalId: installId,
-        sourceType: "mobile",
-        trackerSource: "app",
-        verificationStatus: "unverified",
-        firstSeenAt: new Date(),
-        ownerUserId,
-        deviceSecretHash: hash,
-        deviceMetadata: update.deviceMetadata,
-        iconEmoji: "📱",
-      },
-    });
+    // B14-fix: gelijktijdige enrolment met hetzelfde installId → P2002 → 409.
+    let created;
+    try {
+      created = await prisma.ingestSource.create({
+        data: {
+          name,
+          displayName: deviceName ?? null,
+          externalId: installId,
+          sourceType: "mobile",
+          trackerSource: "app",
+          verificationStatus: "unverified",
+          firstSeenAt: new Date(),
+          ownerUserId,
+          deviceSecretHash: hash,
+          deviceMetadata: update.deviceMetadata,
+          iconEmoji: "📱",
+        },
+      });
+    } catch (err) {
+      if ((err as { code?: string })?.code === "P2002") {
+        return NextResponse.json(
+          { error: "Dit installId is al geregistreerd — probeer opnieuw" },
+          { status: 409 }
+        );
+      }
+      throw err;
+    }
 
     logger.warn("mobile tracker auto-registered (unverified)", {
       reqId,

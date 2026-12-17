@@ -175,30 +175,40 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Voertuignaam bestaat al" }, { status: 409 });
   }
 
-  const vehicle = await prisma.ingestSource.create({
-    data: {
-      name: d.name,
-      displayName: d.displayName,
-      licensePlate: d.licensePlate,
-      brand: d.brand,
-      vehicleType: d.vehicleType,
-      color: d.color,
-      yearOfBuild: d.yearOfBuild,
-      chassisNumber: d.chassisNumber,
-      startingKm: d.startingKm,
-      currentKm: d.startingKm,
-      vehicleGroup: d.vehicleGroup,
-      description: d.description,
-      notes: d.notes,
-      iconEmoji: d.iconEmoji,
-      trackerSerial: d.trackerSerial,
-      trackerBrand: d.trackerBrand,
-      trackerType: d.trackerType,
-      simCardNumber: d.simCardNumber,
-      trackerSource: d.trackerSource,
-      ownerUserId: auth.user.id,
-    },
-  });
+  // B14-fix: de check-then-create racet — bij een gelijktijdige aanroep gaf
+  // de unique-constraint P2002 een 500. Nu netjes 409.
+  let vehicle;
+  try {
+    vehicle = await prisma.ingestSource.create({
+      data: {
+        name: d.name,
+        displayName: d.displayName,
+        licensePlate: d.licensePlate,
+        brand: d.brand,
+        vehicleType: d.vehicleType,
+        color: d.color,
+        yearOfBuild: d.yearOfBuild,
+        chassisNumber: d.chassisNumber,
+        startingKm: d.startingKm,
+        currentKm: d.startingKm,
+        vehicleGroup: d.vehicleGroup,
+        description: d.description,
+        notes: d.notes,
+        iconEmoji: d.iconEmoji,
+        trackerSerial: d.trackerSerial,
+        trackerBrand: d.trackerBrand,
+        trackerType: d.trackerType,
+        simCardNumber: d.simCardNumber,
+        trackerSource: d.trackerSource,
+        ownerUserId: auth.user.id,
+      },
+    });
+  } catch (err) {
+    if ((err as { code?: string })?.code === "P2002") {
+      return NextResponse.json({ error: "Voertuignaam bestaat al" }, { status: 409 });
+    }
+    throw err;
+  }
 
   return NextResponse.json(
     { ...vehicle, createdAt: vehicle.createdAt.toISOString() },

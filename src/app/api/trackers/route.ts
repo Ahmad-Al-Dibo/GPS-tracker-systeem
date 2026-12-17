@@ -263,17 +263,21 @@ export async function GET(req: NextRequest) {
   const merged = [...sourceItems, ...deviceItems]
     .sort((a, b) => (a.lastSeen < b.lastSeen ? 1 : a.lastSeen > b.lastSeen ? -1 : 0));
 
-  const items = merged
-    .filter((t) => {
-      if (!connection || connection === "all") return true;
-      if (connection === "online") return t.connectionState === "online";
-      if (connection === "offline") return t.connectionState === "offline" || t.connectionState === "revoked";
-      if (connection === "stale") return t.connectionState === "stale" || t.connectionState === "unknown";
-      return true;
-    })
-    .slice(offset, offset + limit);
+  const filtered = merged.filter((t) => {
+    if (!connection || connection === "all") return true;
+    if (connection === "online") return t.connectionState === "online";
+    if (connection === "offline") return t.connectionState === "offline" || t.connectionState === "revoked";
+    if (connection === "stale") return t.connectionState === "stale" || t.connectionState === "unknown";
+    return true;
+  });
+  const items = filtered.slice(offset, offset + limit);
 
-  const total = sourceTotal + deviceTotal;
+  // B28-fix: total/hasMore werden vóór de connection-filter berekend — met
+  // een actief verbindingsfilter klopte de paginering niet. Nu tellen we
+  // ná filtering; zonder verfilter blijven de DB-tellingen (exact, ook boven
+  // de fetch-cap).
+  const connectionFiltered = !!connection && connection !== "all";
+  const total = connectionFiltered ? filtered.length : sourceTotal + deviceTotal;
 
   return NextResponse.json({
     trackers: items,
@@ -319,17 +323,29 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Naam bestaat al" }, { status: 409 });
   }
 
-  const tracker = await prisma.ingestSource.create({
-    data: {
-      name: d.name,
-      trackerSerial: d.serialNumber,
-      trackerBrand: d.brand,
-      trackerType: d.trackerType,
-      simCardNumber: d.simCardNumber,
-      trackerSource: d.sourceType,
-      ownerUserId: auth.user.id,
-    },
-  });
+  // B14-fix: check-then-create racet (unieke naam + serienummer) — P2002 → 409.
+  let tracker;
+  try {
+    tracker = await prisma.ingestSource.create({
+      data: {
+        name: d.name,
+        trackerSerial: d.serialNumber,
+        trackerBrand: d.brand,
+        trackerType: d.trackerType,
+        simCardNumber: d.simCardNumber,
+        trackerSource: d.sourceType,
+        ownerUserId: auth.user.id,
+      },
+    });
+  } catch (err) {
+    if ((err as { code?: string })?.code === "P2002") {
+      return NextResponse.json(
+        { error: "Naam of serienummer bestaat al" },
+        { status: 409 }
+      );
+    }
+    throw err;
+  }
 
   return NextResponse.json(
     {
