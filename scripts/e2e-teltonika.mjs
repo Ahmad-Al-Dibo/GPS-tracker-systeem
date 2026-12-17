@@ -18,12 +18,14 @@ try {
 } catch {}
 
 function crc16(buf) {
-  let crc = 0xffff;
+  // CRC-16/IBM (poly 0x8005, reflected 0xA001, init 0) — zelfde algoritme als
+  // teltonika/server.mjs, geverifieerd tegen echte FMC920-frames.
+  let crc = 0x0000;
   for (const byte of buf) {
-    crc ^= byte << 8;
-    for (let bit = 0; bit < 8; bit++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xa001 : crc >>> 1;
   }
-  return crc;
+  return crc & 0xffff;
 }
 
 function buildCodec8ERecord({ ts, lat, lon, speedKmh, sats, ignition }) {
