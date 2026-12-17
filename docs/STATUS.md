@@ -1,6 +1,6 @@
 # Projectstatus — taken & roadmap
 
-**Laatste bijgewerkt:** 2026-11-22 (repo-schoonmaak + CSS gesplitst naar `assets/css/` secties; design-fase A/B + dashboard zonder kaart + ☰-drawer + hydration/clipboard-fixes op `feature/design-industrial-dark`, nog niet gemerged/gedeployed)
+**Laatste bijgewerkt:** 2026-12-17 (volledige test-suite gedraaid — alle checks groen; test-drift hersteld in `test-trackers`, `test-trackers-ui`, `test-dedupe`, `test-ingest-edge`, `e2e-teltonika` (CRC-16/IBM); rapport: `audits/2026-12-17-testrun-rapport.md`; nieuwe rapporten marktvergelijking + logica/features; zie branches `test/herstel-testdrift`, `research/marktvergelijking`, `docs/logica-en-features`)
 **Dit bestand is de enige bron van waarheid** voor wat gedaan/lopend/gepland/
 geannuleerd is. Individuele documenten kunnen verouderde claims bevatten; bij
 tegenstrijdigheid wint dit bestand.
@@ -43,7 +43,7 @@ Statussen: **DONE** (geverifieerd in code/productie) · **ACTIVE** (lopend) ·
 | 12 | FMC920: live verbindingsstatus op de kaart (nu afgeleid van lastSeen) | **PLANNED** | GAP-5 |
 | 13 | Codec 16-ondersteuning | **PLANNED** | parser dekt 8/8E |
 | 14 | 2FA, volledige CSP, CI-pipeline | **PLANNED** | bewust uitgesteld (RP003) |
-| 15 | Test-herstel: `test-trackers.mts` (oud IngestSource-model) + `test-trackers-ui.mts` (selectors) | **ACTIVE** | test-drift, geen productiebug |
+| 15 | Test-herstel: `test-trackers.mts` (oud IngestSource-model) + `test-trackers-ui.mts` (selectors) | **DONE** | 2026-12-17: alle test-drift hersteld (ook `test-dedupe`, `test-ingest-edge`, `e2e-teltonika` CRC); volledige suite groen — `audits/2026-12-17-testrun-rapport.md`, branch `test/herstel-testdrift` |
 | 16 | RP002 financieel rapport (Word, eindtabel 10–80 apparaten) | **BLOCKED** | wacht op 3 aankoopbedragen van de klant |
 | 17 | Kaart/geofences-UX: geofences-pagina → TrackingMap (zoekveld, knoppen, fullscreen, zoom); auto-icoon met GPS-heading-rotatie (FMC920 `lastHeading`); MapSizeGuard (map laadt soms niet); geofence-meldingen met eigen meldingstekst (betreden/verlaten, SMS vrij); menu-uitbreiding (Kaart, Geofences, Regels, Locaties, Taken, Alerts, Rapportages); `/app/history`-pagina verwijderd (functionaliteit zit in HistoryPanel op de kaart) | **DONE** | 2026-11-21; commits `22f9563`; deploy 10 op VPS, productie-verifieerd (kaart 200, geofences-API werkend) |
 | 18 | Design "Industrial Dark" (fase A thema/shell + fase B KPI/bento/toasts) + dashboard zonder kaart/voertuigenlijst + ☰-drawer voertuigenlijst (mobiel) + sterrenhemel in layout + hydration/clipboard-fixes + kaart in standaardkleuren (voyager) | **DONE** | 2026-11-22; branch `feature/design-industrial-dark` (`ed430ae`…`72b886f` + dit); **nog niet gemerged/gedeployed** — wacht op akkoord |
