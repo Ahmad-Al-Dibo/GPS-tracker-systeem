@@ -3,6 +3,25 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth, requireAdmin } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
+import { z } from "zod";
+
+// Validatie vóór de Prisma-write (B5-fix): `unitSpeed: "banana"` brak de UI en
+// `notifyInApp: "x"` gaf een Prisma-fout → 500. Numerieke velden en de
+// download-URL krijgen daarna hun bestaande sanity-checks.
+const settingsUpdateSchema = z
+  .object({
+    timezone: z.string().min(1).max(64),
+    unitSpeed: z.enum(["kmh", "mph"]),
+    telemetryIntervalS: z.number(),
+    offlineThresholdS: z.number(),
+    eventRetentionDays: z.number(),
+    pointRetentionDays: z.number(),
+    notifyInApp: z.boolean(),
+    orgName: z.string().trim().min(1).max(120),
+    appDownloadUrl: z.string().max(500).nullable(),
+  })
+  .partial()
+  .refine((d) => Object.keys(d).length > 0, { message: "Geen wijzigingen opgegeven" });
 
 export async function GET() {
   const { res } = await requireAuth();
@@ -28,16 +47,15 @@ export async function PATCH(req: NextRequest) {
     settings = await prisma.settings.create({ data: { orgKey: "default" } });
   }
 
-  const body = await req.json().catch(() => ({}));
-  const data: Record<string, unknown> = {};
-  const allowed = [
-    "timezone", "unitSpeed", "telemetryIntervalS", "offlineThresholdS",
-    "eventRetentionDays", "pointRetentionDays", "notifyInApp", "orgName",
-    "appDownloadUrl",
-  ] as const;
-  for (const key of allowed) {
-    if (key in body) data[key] = body[key];
+  const body = await req.json().catch(() => null);
+  const parsed = settingsUpdateSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Ongeldige invoer", details: parsed.error.flatten() },
+      { status: 400 }
+    );
   }
+  const data: Record<string, unknown> = { ...parsed.data };
   // Alleen een echte https-URL óf een same-origin pad ("/…") —
   // geen arbitrary strings.
   if ("appDownloadUrl" in data) {
