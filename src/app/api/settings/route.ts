@@ -27,10 +27,13 @@ export async function GET() {
   const { res } = await requireAuth();
   if (res) return res;
 
-  let settings = await prisma.settings.findUnique({ where: { orgKey: "default" } });
-  if (!settings) {
-    settings = await prisma.settings.create({ data: { orgKey: "default" } });
-  }
+  // B23-fix: find-or-create kon racen (twee gelijktijdige creates → P2002 →
+  // 500). Prisma-upsert op de unique orgKey is atomair op PostgreSQL.
+  const settings = await prisma.settings.upsert({
+    where: { orgKey: "default" },
+    update: {},
+    create: { orgKey: "default" },
+  });
 
   return NextResponse.json({
     ...settings,
@@ -42,10 +45,12 @@ export async function PATCH(req: NextRequest) {
   const { auth, res } = await requireAdmin();
   if (res) return res;
 
-  let settings = await prisma.settings.findUnique({ where: { orgKey: "default" } });
-  if (!settings) {
-    settings = await prisma.settings.create({ data: { orgKey: "default" } });
-  }
+  // Zelfde atomische upsert als GET (B23-fix: race bij eerste aanroep).
+  const settings = await prisma.settings.upsert({
+    where: { orgKey: "default" },
+    update: {},
+    create: { orgKey: "default" },
+  });
 
   const body = await req.json().catch(() => null);
   const parsed = settingsUpdateSchema.safeParse(body);
