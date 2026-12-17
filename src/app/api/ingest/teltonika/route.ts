@@ -342,7 +342,19 @@ export async function POST(req: NextRequest) {
 
     if (!vehicle.deletedAt) {
       const { processIngest } = await import("@/lib/rules/events");
-      processIngest(vehicle).catch((err) => {
+      // B3-fix: evalueer regels op de NET opgeslagen positie. `vehicle` is
+      // vóór de ingestSource.update opgehaald; zonder verversing rekenen
+      // snelheids-/age-regels met het vorige frame (het tracker-pad geeft
+      // wél een refreshed-object mee).
+      const refreshed = {
+        ...vehicle,
+        latitude: newest.latitude,
+        longitude: newest.longitude,
+        speedMps: newest.speedMps ?? vehicle.speedMps,
+        sampledAt,
+        receivedAt,
+      };
+      processIngest(refreshed).catch((err) => {
         console.error("Rule evaluation failed:", err);
       });
     }
