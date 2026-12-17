@@ -34,50 +34,64 @@ async function handleViolation(
 
   if (!rule.createEvent) return;
 
-  // Dubbele-events voorkomen: check of er al een open event is voor deze regel+voertuig
-  const recentEvent = await prisma.event.findFirst({
-    where: {
-      vehicleId: source.id,
-      ruleId: rule.id,
-      status: { in: ["new", "under_review"] },
-      startTime: { gte: new Date(Date.now() - ONGOING_COOLDOWN_MS) },
-    },
-    orderBy: { startTime: "desc" },
-  });
+  // B27-fix: cooldown-check en create stonden los van elkaar — twee
+  // gelijktijdige ingests voor hetzelfde voertuig zochten allebei "niets" en
+  // maakten beide een event (geen unieke constraint op vehicle+rule+startTime).
+  // Nu in één transactie met een rij-lock op het voertuig: gelijktijdige
+  // verwerking van hetzelfde voertuig serialiseert, andere voertuigen niet.
+  const event = await prisma.$transaction(async (tx) => {
+    await tx.ingestSource.update({
+      where: { id: source.id },
+      data: { updatedAt: new Date() },
+    });
 
-  if (recentEvent) {
-    // Event al actief — duur bijwerken
-    const durationSec = Math.floor(
-      (Date.now() - recentEvent.startTime.getTime()) / 1000
-    );
-    await prisma.event.update({
-      where: { id: recentEvent.id },
+    // Dubbele-events voorkomen: check of er al een open event is voor deze regel+voertuig
+    const recentEvent = await tx.event.findFirst({
+      where: {
+        vehicleId: source.id,
+        ruleId: rule.id,
+        status: { in: ["new", "under_review"] },
+        startTime: { gte: new Date(Date.now() - ONGOING_COOLDOWN_MS) },
+      },
+      orderBy: { startTime: "desc" },
+    });
+
+    if (recentEvent) {
+      // Event al actief — duur bijwerken
+      const durationSec = Math.floor(
+        (Date.now() - recentEvent.startTime.getTime()) / 1000
+      );
+      await tx.event.update({
+        where: { id: recentEvent.id },
+        data: {
+          durationSec,
+          endTime: new Date(),
+          latitude: latitude ?? recentEvent.latitude,
+          longitude: longitude ?? recentEvent.longitude,
+          measuredValue: measuredValue ?? recentEvent.measuredValue,
+        },
+      });
+      return null;
+    }
+
+    // Nieuw event aanmaken
+    return tx.event.create({
       data: {
-        durationSec,
-        endTime: new Date(),
-        latitude: latitude ?? recentEvent.latitude,
-        longitude: longitude ?? recentEvent.longitude,
-        measuredValue: measuredValue ?? recentEvent.measuredValue,
+        vehicleId: source.id,
+        ruleId: rule.id,
+        ruleVersion: rule.version,
+        severity: rule.severity,
+        status: "new",
+        startTime: source.sampledAt ?? source.receivedAt,
+        measuredValue,
+        threshold,
+        latitude,
+        longitude,
       },
     });
-    return;
-  }
-
-  // Nieuw event aanmaken
-  const event = await prisma.event.create({
-    data: {
-      vehicleId: source.id,
-      ruleId: rule.id,
-      ruleVersion: rule.version,
-      severity: rule.severity,
-      status: "new",
-      startTime: source.sampledAt ?? source.receivedAt,
-      measuredValue,
-      threshold,
-      latitude,
-      longitude,
-    },
   });
+
+  if (!event) return; // bestaand event bijgewerkt
 
   // GPS-bewijs: pre-event punten ophalen
   await captureEvidence(event.id, source.id, rule);
@@ -89,16 +103,25 @@ async function handleViolation(
 
   // Taak aanmaken indien ingesteld
   if (rule.createTask && rule.taskTitle) {
-    await prisma.task.create({
-      data: {
-        title: rule.taskTitle.replace("{vehicle}", source.displayName ?? source.name),
-        description: `Automatisch aangemaakt door regel "${rule.name}"`,
-        priority: rule.severity === "critical" ? "urgent" : "high",
-        vehicleId: source.id,
-        eventId: event.id,
-        creatorId: source.ownerUserId ?? (await getFirstAdminId()),
-      },
-    });
+    // B13-fix: getFirstAdminId kon "" retourneren (geen admin in de DB) →
+    // creatorId "" = FK-fout → throw → taak ontbreekt + rauwe stack in de log.
+    const creatorId = source.ownerUserId ?? (await getFirstAdminId());
+    if (creatorId) {
+      await prisma.task.create({
+        data: {
+          title: rule.taskTitle.replace("{vehicle}", source.displayName ?? source.name),
+          description: `Automatisch aangemaakt door regel "${rule.name}"`,
+          priority: rule.severity === "critical" ? "urgent" : "high",
+          vehicleId: source.id,
+          eventId: event.id,
+          creatorId,
+        },
+      });
+    } else {
+      console.warn(
+        `[rules] taak overgeslagen: geen geldige creator (regel ${rule.id}, voertuig ${source.id})`
+      );
+    }
   }
 }
 
@@ -210,12 +233,14 @@ async function createNotifications(
   });
 }
 
-async function getFirstAdminId(): Promise<string> {
+async function getFirstAdminId(): Promise<string | null> {
   const admin = await prisma.user.findFirst({
     where: { role: "admin" },
     select: { id: true },
   });
-  return admin?.id ?? "";
+  // B13-fix: "" als terugval gaf een FK-fout bij task.create; null laat de
+  // aanroeper de taak bewust overslaan.
+  return admin?.id ?? null;
 }
 
 /**
