@@ -118,24 +118,33 @@ async function trackerIngest(req: NextRequest, trackerKey: string) {
       sampledAt
     );
 
-    await prisma.ingestSource.update({
-      where: { id: source.id },
+    // B25-fix: conditional update — alleen afstand/lastCalc bijwerken als dit
+    // frame NIEUWER is dan de laatste afstandsregistratie; een gelijktijdige
+    // batch is dan al verwerkt en zou kilometers dubbel tellen.
+    const positionData = {
+      latitude: d.latitude,
+      longitude: d.longitude,
+      speedMps: d.speedMps ?? source.speedMps,
+      accuracyMeters: d.accuracyMeters ?? source.accuracyMeters,
+      sampledAt,
+      receivedAt,
+      ...(d.altitude != null ? { lastAltitude: d.altitude } : {}),
+      ...(d.heading != null ? { lastHeading: d.heading } : {}),
+      ...(d.batteryLevel != null ? { lastBatteryLevel: d.batteryLevel } : {}),
+      ...(metadataUpdate
+        ? {
+            deviceMetadata: metadataUpdate.deviceMetadata,
+            ...(metadataUpdate.displayName ? { displayName: metadataUpdate.displayName } : {}),
+          }
+        : {}),
+    };
+    const applied = await prisma.ingestSource.updateMany({
+      where: {
+        id: source.id,
+        OR: [{ lastCalcAt: null }, { lastCalcAt: { lt: sampledAt } }],
+      },
       data: {
-        latitude: d.latitude,
-        longitude: d.longitude,
-        speedMps: d.speedMps ?? source.speedMps,
-        accuracyMeters: d.accuracyMeters ?? source.accuracyMeters,
-        sampledAt,
-        receivedAt,
-        ...(d.altitude != null ? { lastAltitude: d.altitude } : {}),
-        ...(d.heading != null ? { lastHeading: d.heading } : {}),
-        ...(d.batteryLevel != null ? { lastBatteryLevel: d.batteryLevel } : {}),
-        ...(metadataUpdate
-          ? {
-              deviceMetadata: metadataUpdate.deviceMetadata,
-              ...(metadataUpdate.displayName ? { displayName: metadataUpdate.displayName } : {}),
-            }
-          : {}),
+        ...positionData,
         lastCalcLat: d.latitude,
         lastCalcLon: d.longitude,
         lastCalcAt: sampledAt,
@@ -144,10 +153,23 @@ async function trackerIngest(req: NextRequest, trackerKey: string) {
         currentKm: { increment: delta.distanceM / 1000 },
       },
     });
+    if (applied.count === 0) {
+      // Out-of-order/concurrent frame: positie en metadata wél bijwerken,
+      // afstand overslaan.
+      await prisma.ingestSource.update({ where: { id: source.id }, data: positionData });
+    }
 
     // Regel-evaluatie (fire-and-forget) — zelfde pad als legacy/hardware.
     if (!source.deletedAt) {
-      const refreshed = { ...source, latitude: d.latitude, longitude: d.longitude, sampledAt, receivedAt };
+      // B3-consistentie: ook hier de NET opgeslagen waarden meegaven (speed).
+      const refreshed = {
+        ...source,
+        latitude: d.latitude,
+        longitude: d.longitude,
+        speedMps: d.speedMps ?? source.speedMps,
+        sampledAt,
+        receivedAt,
+      };
       processIngest(refreshed).catch((err) => {
         console.error("Rule evaluation failed:", err);
       });
@@ -279,15 +301,27 @@ export async function POST(req: NextRequest) {
   // throw met stacktrace in de logs).
   try {
     // Idempotentie: zelfde event_id → geen nieuw punt (herverzending app).
+    // B15-fix: GLOBAAL dedupen — de DB-constraint op eventId is globaal
+    // (@unique), niet eigenaar-scoped; de oude eigenaar-scoped check miste
+    // conflicten en de upsert liep dan op een P2002 → 500.
     if (eventId) {
-      const existing = await prisma.ingestSource.findFirst({
-        where: { eventId, ownerUserId: userId },
+      const existingEvent = await prisma.ingestSource.findFirst({
+        where: { eventId },
       });
-      if (existing) {
+      if (existingEvent) {
+        const eventOwned =
+          existingEvent.ownerUserId === userId ||
+          (existingEvent.ownerUserId == null && keyRecord.user.role === "admin");
+        if (!eventOwned) {
+          return NextResponse.json(
+            { accepted: false, error: "event_id is al in gebruik door een andere bron" },
+            { status: 409 }
+          );
+        }
         return NextResponse.json({
           accepted: true,
           duplicate: true,
-          name: existing.name,
+          name: existingEvent.name,
         });
       }
     }
@@ -310,31 +344,55 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const source = await prisma.ingestSource.upsert({
-      where: { name: d.name },
-      update: {
-        latitude: d.latitude,
-        longitude: d.longitude,
-        accuracyMeters: d.accuracyMeters ?? null,
-        speedMps: d.speedMps ?? null,
-        sampledAt,
-        receivedAt,
-        eventId,
-        // ownerUserId NIET overschrijven: eigenaarschap blijft stabiel
-        lastError: null,
-      },
-      create: {
-        name: d.name,
-        ownerUserId: userId,
-        latitude: d.latitude,
-        longitude: d.longitude,
-        accuracyMeters: d.accuracyMeters ?? null,
-        speedMps: d.speedMps ?? null,
-        sampledAt,
-        receivedAt,
-        eventId,
-      },
-    });
+    const sourceData = {
+      latitude: d.latitude,
+      longitude: d.longitude,
+      accuracyMeters: d.accuracyMeters ?? null,
+      speedMps: d.speedMps ?? null,
+      sampledAt,
+      receivedAt,
+      eventId,
+    };
+
+    // B14-fix: check-then-create racet — de upsert kon (INSERT ... ON CONFLICT)
+    // de rij van een ANDERE eigenaar bijwerken (takeover) of met P2002 → 500
+    // eindigen. Nu: expliciete create met P2002-afvangen + eigenaarscheck.
+    let source;
+    if (existing) {
+      source = await prisma.ingestSource.update({
+        where: { name: d.name },
+        data: { ...sourceData, lastError: null },
+      });
+    } else {
+      try {
+        source = await prisma.ingestSource.create({
+          data: { name: d.name, ownerUserId: userId, ...sourceData },
+        });
+      } catch (err) {
+        if ((err as { code?: string })?.code !== "P2002") throw err;
+        const winner = await prisma.ingestSource.findUnique({ where: { name: d.name } });
+        if (!winner) {
+          // Naam bestaat nog steeds niet → het conflict zat op eventId.
+          return NextResponse.json(
+            { accepted: false, error: "event_id is al in gebruik door een andere bron" },
+            { status: 409 }
+          );
+        }
+        const winnerOwned =
+          winner.ownerUserId === userId ||
+          (winner.ownerUserId == null && keyRecord.user.role === "admin");
+        if (!winnerOwned) {
+          return NextResponse.json(
+            { accepted: false, error: "Deze bronnaam is al in gebruik door een andere eigenaar" },
+            { status: 403 }
+          );
+        }
+        source = await prisma.ingestSource.update({
+          where: { name: d.name },
+          data: { ...sourceData, lastError: null },
+        });
+      }
+    }
 
     await prisma.ingestPoint.create({
       data: {
@@ -360,8 +418,14 @@ export async function POST(req: NextRequest) {
         sampledAt
       );
 
-      await prisma.ingestSource.update({
-        where: { id: source.id },
+      // B25-fix: conditional update — alleen bijwerken als dit frame nieuwer is
+      // dan de laatste afstandsregistratie (gelijktijdige batches tellen niet
+      // dubbel; bij een ouder frame wordt de afstand overgeslagen).
+      await prisma.ingestSource.updateMany({
+        where: {
+          id: source.id,
+          OR: [{ lastCalcAt: null }, { lastCalcAt: { lt: sampledAt } }],
+        },
         data: {
           lastCalcLat: d.latitude,
           lastCalcLon: d.longitude,
