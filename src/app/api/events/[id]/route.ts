@@ -105,6 +105,17 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     if (parsed.data.status === "dismissed") data.dismissedAt = new Date();
   }
   if (parsed.data.assignedUserId !== undefined) {
+    // B24-fix: zod controleerde alleen het UUID-formaat; een niet-bestaand id
+    // gaf een FK-fout → 500. Nu expliciete bestaanscontrole → 400.
+    if (parsed.data.assignedUserId) {
+      const assignee = await prisma.user.findUnique({
+        where: { id: parsed.data.assignedUserId },
+        select: { id: true },
+      });
+      if (!assignee) {
+        return NextResponse.json({ error: "Toe te wijzen gebruiker bestaat niet" }, { status: 400 });
+      }
+    }
     data.assignedUserId = parsed.data.assignedUserId || null;
   }
   if (parsed.data.reviewNotes !== undefined) data.reviewNotes = parsed.data.reviewNotes;
