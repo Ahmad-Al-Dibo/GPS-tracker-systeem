@@ -3,8 +3,9 @@
 // Rapporten-pagina — professioneel exportcentrum
 // Datum-presets, rapportkeuze met statistieken, datavoorbeeld en CSV-export.
 import { useCallback, useEffect, useState } from "react";
-import { apiRequest } from "@/lib/http";
+import { apiRequest, jsonRequest } from "@/lib/http";
 import { ErrorBanner } from "@/components/ui";
+import { useDocuments, DocumentList } from "@/components/upload";
 
 type ReportType = {
   type: string;
@@ -69,6 +70,112 @@ const PRESETS = [
 // D15: presetlogica gedeeld met het history-panel (lib/date-presets).
 import { reportPresetRange as presetRange } from "@/lib/date-presets";
 
+// ── Rapportplanning (feature 4.10) ──
+type Schedule = {
+  id: string;
+  name: string | null;
+  type: string;
+  weekdays: number[];
+  time: string;
+  recipients: string[];
+  periodDays: number;
+  enabled: boolean;
+  lastRunAt: string | null;
+  createdAt: string;
+};
+
+const DAY_LABELS = ["zo", "ma", "di", "wo", "do", "vr", "za"];
+
+/** Eén gepland rapport: status, acties en de historie van opgeslagen CSV's. */
+function ScheduleRow({
+  s,
+  types,
+  onChanged,
+  onError,
+}: {
+  s: Schedule;
+  types: ReportType[];
+  onChanged: () => void;
+  onError: (msg: string | null) => void;
+}) {
+  const { documents, refresh } = useDocuments("report", s.id, "document");
+  const [showHistory, setShowHistory] = useState(false);
+  const title = types.find((t) => t.type === s.type)?.title ?? s.type;
+
+  async function toggle() {
+    const r = await apiRequest(
+      `/api/reports/schedules/${s.id}`,
+      jsonRequest("PATCH", { enabled: !s.enabled })
+    );
+    if (!r.ok) return onError(r.error);
+    onError(null);
+    onChanged();
+  }
+
+  async function remove() {
+    if (!confirm(`Plan "${s.name ?? title}" verwijderen?`)) return;
+    const r = await apiRequest(`/api/reports/schedules/${s.id}`, {
+      method: "DELETE",
+    });
+    if (!r.ok) return onError(r.error);
+    onError(null);
+    onChanged();
+  }
+
+  return (
+    <li className="border-b border-slate-100 px-4 py-3 last:border-0">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-slate-800">
+            {s.name ?? title}
+            <span className="ml-2 text-xs font-normal text-slate-400">
+              {title} · elke {s.weekdays.map((d) => DAY_LABELS[d]).join(", ")} om{" "}
+              {s.time} · laatste {s.periodDays} dagen
+            </span>
+          </p>
+          <p className="text-xs text-slate-400">
+            {s.recipients.length > 0
+              ? `📩 ${s.recipients.join(", ")}`
+              : "Alleen opslaan (geen e-mail)"}
+            {s.lastRunAt &&
+              ` · laatst uitgevoerd ${new Date(s.lastRunAt).toLocaleString("nl-NL")}`}
+            {!s.enabled && " · uitgeschakeld"}
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => {
+              if (!showHistory) refresh();
+              setShowHistory((v) => !v);
+            }}
+            className="rounded-md border border-slate-200 px-2 py-1 text-xs hover:bg-slate-50"
+          >
+            📄 Historie ({documents.length})
+          </button>
+          <button
+            onClick={() => void toggle()}
+            className="rounded-md border border-slate-200 px-2 py-1 text-xs hover:bg-slate-50"
+          >
+            {s.enabled ? "Uit" : "Aan"}
+          </button>
+          <button
+            onClick={() => void remove()}
+            title="Verwijderen"
+            className="rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-500 hover:bg-slate-50"
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+      {showHistory && (
+        <div className="mt-2">
+          <DocumentList documents={documents} onChanged={refresh} />
+        </div>
+      )}
+    </li>
+  );
+}
+
 export default function ReportsPage() {
   const [type, setType] = useState("events");
   const [preset, setPreset] = useState<string>("30d");
@@ -78,6 +185,56 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Rapportplanning (feature 4.10)
+  const [schedules, setSchedules] = useState<Schedule[]>([]);
+  const [schedError, setSchedError] = useState<string | null>(null);
+  const [schedForm, setSchedForm] = useState({
+    name: "",
+    type: "distances",
+    weekdays: [1, 2, 3, 4, 5] as number[],
+    time: "17:00",
+    recipients: "",
+    periodDays: "7",
+  });
+
+  const loadSchedules = useCallback(async () => {
+    const r = await apiRequest<{ schedules: Schedule[] }>("/api/reports/schedules");
+    if (r.ok) setSchedules(r.data.schedules);
+  }, []);
+
+  useEffect(() => {
+    void loadSchedules();
+  }, [loadSchedules]);
+
+  async function addSchedule() {
+    const recipients = schedForm.recipients
+      .split(/[,\s]+/)
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (schedForm.weekdays.length === 0) {
+      setSchedError("Kies minimaal één dag");
+      return;
+    }
+    setSchedError(null);
+    const r = await apiRequest<Schedule>(
+      "/api/reports/schedules",
+      jsonRequest("POST", {
+        name: schedForm.name.trim() || null,
+        type: schedForm.type,
+        weekdays: schedForm.weekdays,
+        time: schedForm.time,
+        recipients,
+        periodDays: Number(schedForm.periodDays) || 7,
+      })
+    );
+    if (!r.ok) {
+      setSchedError(r.error);
+      return;
+    }
+    setSchedForm((f) => ({ ...f, name: "", recipients: "" }));
+    void loadSchedules();
+  }
 
   const loadPreview = useCallback(async () => {
     setLoading(true);
@@ -299,6 +456,137 @@ export default function ReportsPage() {
                 : "Geen data voor deze selectie. Pas de periode of rapport aan."}
             </p>
           )}
+        </div>
+      </div>
+
+      {/* Geplande rapporten (feature 4.10) */}
+      <div className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+          <h2 className="text-sm font-semibold text-slate-900">
+            Geplande rapporten
+          </h2>
+          <p className="text-xs text-slate-400">
+            Periodiek CSV genereren, opslaan bij het plan en e-mailen
+          </p>
+        </div>
+
+        {schedError && (
+          <div className="px-4 pt-3">
+            <ErrorBanner>{schedError}</ErrorBanner>
+          </div>
+        )}
+
+        {schedules.length === 0 ? (
+          <p className="px-4 py-4 text-sm text-slate-400">
+            Nog geen plannen — maak er hieronder één (bijv. &quot;wekelijks
+            kilometerstand-rapport op vrijdag&quot;).
+          </p>
+        ) : (
+          <ul>
+            {schedules.map((s) => (
+              <ScheduleRow
+                key={s.id}
+                s={s}
+                types={REPORT_TYPES}
+                onChanged={() => void loadSchedules()}
+                onError={setSchedError}
+              />
+            ))}
+          </ul>
+        )}
+
+        {/* Nieuw plan */}
+        <div className="flex flex-wrap items-end gap-3 border-t border-slate-100 p-4">
+          <label className="text-xs">
+            <span className="mb-1 block text-slate-500">Naam (optioneel)</span>
+            <input
+              value={schedForm.name}
+              onChange={(e) => setSchedForm({ ...schedForm, name: e.target.value })}
+              placeholder="bijv. Wekelijks overzicht"
+              className="w-44 rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+            />
+          </label>
+          <label className="text-xs">
+            <span className="mb-1 block text-slate-500">Rapport</span>
+            <select
+              value={schedForm.type}
+              onChange={(e) => setSchedForm({ ...schedForm, type: e.target.value })}
+              className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+            >
+              {REPORT_TYPES.map((t) => (
+                <option key={t.type} value={t.type}>
+                  {t.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="text-xs">
+            <span className="mb-1 block text-slate-500">Dagen</span>
+            <div className="flex gap-1">
+              {DAY_LABELS.map((label, idx) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() =>
+                    setSchedForm({
+                      ...schedForm,
+                      weekdays: schedForm.weekdays.includes(idx)
+                        ? schedForm.weekdays.filter((d) => d !== idx)
+                        : [...schedForm.weekdays, idx].sort(),
+                    })
+                  }
+                  className={`rounded-md px-2 py-1.5 text-xs ${
+                    schedForm.weekdays.includes(idx)
+                      ? "bg-blue-600 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <label className="text-xs">
+            <span className="mb-1 block text-slate-500">Tijd</span>
+            <input
+              type="time"
+              value={schedForm.time}
+              onChange={(e) => setSchedForm({ ...schedForm, time: e.target.value })}
+              className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+            />
+          </label>
+          <label className="text-xs">
+            <span className="mb-1 block text-slate-500">Periode (dagen)</span>
+            <input
+              type="number"
+              min={1}
+              max={365}
+              value={schedForm.periodDays}
+              onChange={(e) =>
+                setSchedForm({ ...schedForm, periodDays: e.target.value })
+              }
+              className="w-20 rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+            />
+          </label>
+          <label className="text-xs sm:min-w-[220px] sm:flex-1">
+            <span className="mb-1 block text-slate-500">
+              E-mailadressen (komma-gescheiden, leeg = alleen opslaan)
+            </span>
+            <input
+              value={schedForm.recipients}
+              onChange={(e) =>
+                setSchedForm({ ...schedForm, recipients: e.target.value })
+              }
+              placeholder="baas@bedrijf.nl, planner@bedrijf.nl"
+              className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+            />
+          </label>
+          <button
+            onClick={() => void addSchedule()}
+            className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700"
+          >
+            + Plan
+          </button>
         </div>
       </div>
     </div>
