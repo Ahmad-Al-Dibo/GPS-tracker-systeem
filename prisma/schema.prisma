@@ -30,6 +30,16 @@ enum Severity {
   critical
 }
 
+/// Operationele levenscyclus van een voertuig (feature 4.1) — naast de
+/// signaalstatus (recent/stale/offline): wáárom een voertuig stilstaat.
+enum OperationalStatus {
+  in_bedrijf
+  onderhoud
+  stilgezet
+  afgeschreven
+  beschikbaar
+}
+
 enum TaskStatus {
   open
   in_progress
@@ -209,6 +219,9 @@ model IngestSource {
   totalDistanceKm Float?  @map("total_distance_km")  /// Totale gereden afstand
   vehicleGroup   String?  @map("vehicle_group")
   isActive       Boolean  @default(true) @map("is_active")
+  /// Operationele status (feature 4.1): in_bedrijf (default) · onderhoud ·
+  /// stilgezet · afgeschreven · beschikbaar — onafhankelijk van signaalstatus.
+  operationalStatus OperationalStatus @default(in_bedrijf) @map("operational_status")
   notes          String?
 
   // ── Tracker-gegevens (US-05) ──
