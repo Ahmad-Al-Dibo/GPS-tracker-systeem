@@ -58,15 +58,18 @@ async function main() {
     const cardCount = await cards.count();
     check(cardCount > 0, `lijst toont trackers (${cardCount})`);
 
-    // Zoeken filtert
+    // Zoeken filtert — wacht op het leeg-stand-element i.p.v. vaste slaap
+    // (de 700ms-flake: debounce + request onder load haalde de vaste tijd niet).
     await page.fill('input[aria-label="Tracker zoeken"]', "bestaat-niet-999");
-    await page.waitForTimeout(700); // debounce 300 + request
+    await page.waitForSelector("text=Geen trackers gevonden", { timeout: 5000 }).catch(() => {});
     const empty = await page.locator("text=Geen trackers gevonden").count();
     check(empty > 0, "zoeken met onbekende term toont leeg-stand");
 
     // Zoeken op de eigen fixture → exact die kaart
     await page.fill('input[aria-label="Tracker zoeken"]', fixtureName);
-    await page.waitForTimeout(700);
+    await page.waitForSelector(`div.space-y-3 > div[role="button"]:has-text("${fixtureName}")`, {
+      timeout: 5000,
+    }).catch(() => {});
     const fixtureCards = page.locator(CARD, { hasText: fixtureName });
     check((await fixtureCards.count()) === 1, "zoeken op naam vindt exact de fixture-tracker");
 
