@@ -75,7 +75,7 @@ npm run dev               # of: npm run build && npm start
 | [`deploy/RUNBOOK-NETCUP.md`](deploy/RUNBOOK-NETCUP.md) | Uitgevoerd provisioning-runbook |
 | [`docs/audits/`](docs/audits/) | Code-reviews, compatibiliteitsaudit, phase-rapporten |
 | [`docs/beslissingen/`](docs/beslissingen/) | Architectuurbeslissingen (met superseded-markeringen) |
-| [`docs/reports/`](docs/reports/) | Rapportages RP001–RP003 |
+| [`docs/reports/`](docs/reports/) | Rapportages RP001–RP003 + [interactief testrapport 2026-12-18](docs/reports/testrapport-2026-12-18.html) |
 | [`docs/archive/`](docs/archive/) | Historisch materiaal (verouderde paden, duidelijk gemarkeerd) |
 
 ## Controles
@@ -88,3 +88,4 @@ npm run test:e2e    # API-tests (server moet draaien)
 ```
 
 Meer tests: zie `docs/setup/lokaal.md` ("Tests draaien").
+Volledige testuitslag (29/29) met uitleg in gewone taal: `docs/audits/2026-12-18-systeemcheck-rapport.md` of open `docs/reports/testrapport-2026-12-18.html` in je browser.

@@ -1,5 +1,9 @@
 # Testrun-rapport — volledige test-suite (2026-12-17)
 
+> **Opgevolgd door:** [`2026-12-18-systeemcheck-rapport.md`](2026-12-18-systeemcheck-rapport.md)
+> (29/29 scripts, nieuw `test:flows`, interactieve HTML-versie in `docs/reports/`).
+> Dit rapport blijft geldig als nulmeting van 17-12.
+
 **Uitvoerder:** AI-agent (OpenCode) · **Doel:** het project runnen en de volledige
 test-suite draaien, inclusief het herstellen van test-drift.
 
