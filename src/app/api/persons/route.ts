@@ -2,18 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
-import { z } from "zod";
-
-const personSchema = z.object({
-  name: z.string().trim().min(1, "Naam is verplicht").max(120),
-  email: z.string().trim().email().max(120).nullable().optional(),
-  phone: z.string().trim().max(30).nullable().optional(),
-  address: z.string().trim().max(200).nullable().optional(),
-  country: z.string().trim().max(60).nullable().optional(),
-  zipcode: z.string().trim().max(20).nullable().optional(),
-  city: z.string().trim().max(80).nullable().optional(),
-  notes: z.string().trim().max(1000).nullable().optional(),
-});
+import { personBaseSchema } from "@/lib/validation";
 
 export async function GET() {
   const { auth, res } = await requireAuth();
@@ -59,7 +48,7 @@ export async function POST(req: NextRequest) {
   if (res) return res;
 
   const body = await req.json().catch(() => null);
-  const parsed = personSchema.safeParse(body);
+  const parsed = personBaseSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Ongeldige invoer", details: parsed.error.flatten() },

@@ -4,29 +4,14 @@ import { prisma } from "@/lib/db";
 import { requireAuth, requireAdmin } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { deviceConnectionState, sourceTrackingState, liveSpeedKmh, lastKnownSpeedKmh, connectionStateLabel } from "@/lib/tracking-state";
+import { vehicleBaseSchema } from "@/lib/validation";
 import { z } from "zod";
 
-const vehicleUpdateSchema = z.object({
-  name: z.string().trim().min(1).max(80).optional(),
-  displayName: z.string().trim().max(80).nullable().optional(),
-  licensePlate: z.string().trim().max(20).nullable().optional(),
-  brand: z.string().trim().max(60).nullable().optional(),
-  vehicleType: z.string().trim().max(60).nullable().optional(),
-  color: z.string().trim().max(40).nullable().optional(),
-  yearOfBuild: z.number().int().min(1900).max(2100).nullable().optional(),
-  chassisNumber: z.string().trim().max(50).nullable().optional(),
-  startingKm: z.number().min(0).nullable().optional(),
-  vehicleGroup: z.string().trim().max(60).nullable().optional(),
-  description: z.string().trim().max(500).nullable().optional(),
-  notes: z.string().trim().max(2000).nullable().optional(),
-  iconEmoji: z.string().trim().min(1).max(8).optional(),
-  isActive: z.boolean().optional(),
-  trackerSerial: z.string().trim().max(80).nullable().optional(),
-  trackerBrand: z.string().trim().max(60).nullable().optional(),
-  trackerType: z.string().trim().max(60).nullable().optional(),
-  simCardNumber: z.string().trim().max(30).nullable().optional(),
-  trackerSource: z.enum(["physical", "app"]).optional(),
-});
+// D11: PATCH-variant = base.partial() — dezelfde velddefinitie als POST;
+// `isActive` bestaat alleen bij bewerken (aan/uit), vandaar de extend.
+const vehicleUpdateSchema = vehicleBaseSchema
+  .partial()
+  .extend({ isActive: z.boolean().optional() });
 
 type Params = { params: Promise<{ id: string }> };
 

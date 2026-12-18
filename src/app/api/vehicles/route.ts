@@ -3,28 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
 import { computeSignalStatus, signalStatusLabel } from "@/lib/tracking-state";
-import { z } from "zod";
-
-const vehicleSchema = z.object({
-  name: z.string().trim().min(1, "Naam is verplicht").max(80),
-  displayName: z.string().trim().max(80).nullable().optional(),
-  licensePlate: z.string().trim().max(20).nullable().optional(),
-  brand: z.string().trim().max(60).nullable().optional(),
-  vehicleType: z.string().trim().max(60).nullable().optional(),
-  color: z.string().trim().max(40).nullable().optional(),
-  yearOfBuild: z.number().int().min(1900).max(2100).nullable().optional(),
-  chassisNumber: z.string().trim().max(50).nullable().optional(),
-  startingKm: z.number().min(0).nullable().optional(),
-  vehicleGroup: z.string().trim().max(60).nullable().optional(),
-  description: z.string().trim().max(500).nullable().optional(),
-  notes: z.string().trim().max(2000).nullable().optional(),
-  iconEmoji: z.string().trim().min(1).max(8).default("🚗"),
-  trackerSerial: z.string().trim().max(80).nullable().optional(),
-  trackerBrand: z.string().trim().max(60).nullable().optional(),
-  trackerType: z.string().trim().max(60).nullable().optional(),
-  simCardNumber: z.string().trim().max(30).nullable().optional(),
-  trackerSource: z.enum(["physical", "app"]).default("app"),
-});
+import { vehicleBaseSchema } from "@/lib/validation";
 
 // Paginatie-standaard; bestaande callers sturen geen params en krijgen
 // dezelfde lijst als voorheen (limit is ruim genoeg voor hele vloten).
@@ -154,7 +133,7 @@ export async function POST(req: NextRequest) {
   if (res) return res;
 
   const body = await req.json().catch(() => null);
-  const parsed = vehicleSchema.safeParse(body);
+  const parsed = vehicleBaseSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Ongeldige invoer", details: parsed.error.flatten() },
