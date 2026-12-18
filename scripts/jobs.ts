@@ -12,6 +12,7 @@
 import { runDueJobs, JOB_DEADLINE_CHECK } from "@/lib/jobs/runner";
 import { runRetentionCleanup } from "@/lib/jobs/retention";
 import { runNotificationDispatch } from "@/lib/jobs/notification-dispatch";
+import { runReportDispatch } from "@/lib/jobs/report-dispatch";
 import { processStaleEvents } from "@/lib/rules/events";
 import { prisma } from "@/lib/db";
 
@@ -83,6 +84,22 @@ async function runOnce(label: string): Promise<{ failed: number }> {
   } catch (err) {
     failed += 1;
     console.error(`[jobs] ${label}: notification-dispatch mislukt:`, err);
+  }
+  // Rapportplanning (4.10): check elk vast uur; idempotent per dag.
+  try {
+    const settings = await prisma.settings.findUnique({
+      where: { orgKey: "default" },
+      select: { timezone: true },
+    });
+    const rep = await runReportDispatch(undefined, settings?.timezone ?? "Europe/Amsterdam");
+    if (rep.generated > 0 || rep.failed > 0) {
+      console.log(
+        `[jobs] ${label}: rapportplanning (gegenereerd: ${rep.generated}, verstuurd: ${rep.emailed}, gefaald: ${rep.failed})`
+      );
+    }
+  } catch (err) {
+    failed += 1;
+    console.error(`[jobs] ${label}: report-dispatch mislukt:`, err);
   }
   await runRetentionSlot(label);
   return { failed };
