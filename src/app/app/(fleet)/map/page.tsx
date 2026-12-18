@@ -8,6 +8,7 @@ import MapFilterControl from "@/components/map-filters";
 import { useMapFilters, applyLocationFilters } from "@/lib/map-filters";
 import { toMapVehicles } from "@/lib/map-data";
 import { useIngestSources, useMapLayers } from "@/lib/use-map-data";
+import { apiRequest, jsonRequest } from "@/lib/http";
 import { HistoryPanel } from "@/components/history-panel";
 import type { SelectionMarker } from "@/components/tracking-map";
 
@@ -58,12 +59,10 @@ export default function LiveMapPage() {
   const shareKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    void fetch("/api/me")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.username) usernameRef.current = d.username;
-      })
-      .catch(() => undefined);
+    // D12: apiRequest vangt netfouten zelf (geen .catch nodig).
+    void apiRequest<{ username?: string }>("/api/me").then((r) => {
+      if (r.ok && r.data.username) usernameRef.current = r.data.username;
+    });
   }, []);
 
   // Zorg dat er een API-key is voor het delen (eenmalig aanmaken, in browser bewaard)
@@ -76,18 +75,18 @@ export default function LiveMapPage() {
       shareKeyRef.current = stored;
       return stored;
     }
-    const res = await fetch("/api/keys", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ label: "Browser-locatie (kaart)" }),
-    });
-    const d = await res.json().catch(() => null);
-    if (!res.ok || !d?.apiKey) {
-      throw new Error(d?.error ?? `Fout ${res.status} bij key aanmaken`);
+    // D12: apiRequest + jsonRequest; netfout → "Netwerkfout" i.p.v. rauwe
+    // fetch-foutmelding, HTTP-fout → bericht van de server.
+    const r = await apiRequest<{ apiKey?: string }>(
+      "/api/keys",
+      jsonRequest("POST", { label: "Browser-locatie (kaart)" })
+    );
+    if (!r.ok || !r.data.apiKey) {
+      throw new Error(r.ok ? "Geen API-key in response" : r.error);
     }
-    localStorage.setItem("gps_browser_share_key", d.apiKey);
-    shareKeyRef.current = d.apiKey as string;
-    return d.apiKey as string;
+    localStorage.setItem("gps_browser_share_key", r.data.apiKey);
+    shareKeyRef.current = r.data.apiKey;
+    return r.data.apiKey;
   }, []);
 
   const startShare = useCallback(async () => {
@@ -121,15 +120,19 @@ export default function LiveMapPage() {
           sampledAt: p.timestamp,
         });
         try {
-          const res = await fetch("/api/ingest", {
+          // D12: apiRequest; melding onderscheidt HTTP-fout vs netwerkfout
+          // (zelfde teksten als voorheen).
+          const r = await apiRequest("/api/ingest", {
             method: "POST",
             headers: { "Content-Type": "application/json", "X-API-Key": key },
             body,
           });
           setShareStatus(
-            res.ok
+            r.ok
               ? `Deelt locatie — laatst ${new Date().toLocaleTimeString("nl-NL")}`
-              : `Versturen mislukt (${res.status})`
+              : r.status != null
+                ? `Versturen mislukt (${r.status})`
+                : "Netwerkfout bij versturen"
           );
         } catch {
           setShareStatus("Netwerkfout bij versturen");
