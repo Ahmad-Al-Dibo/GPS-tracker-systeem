@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { requireAuth, requireAdmin, requireUuid } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { deviceConnectionState, sourceTrackingState, liveSpeedKmh, lastKnownSpeedKmh, connectionStateLabel } from "@/lib/tracking-state";
+import { operationalStatusLabel } from "@/lib/vehicle-status";
 import { vehicleBaseSchema } from "@/lib/validation";
 import { softDeleteEntity } from "@/lib/soft-delete";
 import { z } from "zod";
@@ -58,6 +59,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   return NextResponse.json({
     ...vehicle,
+    // Operationele status (feature 4.1) — label voor directe weergave.
+    operationalStatusLabel: operationalStatusLabel(vehicle.operationalStatus),
     // SPEED-CONTRACT: speedKmh = alleen live snelheid (centrale tracking-state);
     // lastSpeedKmh = laatst bekende waarde, expliciet als historisch.
     speedKmh: liveSpeedKmh(sourceTrackingState(vehicle), vehicle.speedMps),

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
 import { computeSignalStatus, signalStatusLabel } from "@/lib/tracking-state";
 import { vehicleBaseSchema } from "@/lib/validation";
+import { isOperationalStatus, operationalStatusLabel } from "@/lib/vehicle-status";
 
 // Paginatie-standaard; bestaande callers sturen geen params en krijgen
 // dezelfde lijst als voorheen (limit is ruim genoeg voor hele vloten).
@@ -28,12 +29,19 @@ export async function GET(req: NextRequest) {
 
   const limit = parseLimit(req.nextUrl.searchParams.get("limit"));
   const offset = parseOffset(req.nextUrl.searchParams.get("offset"));
+  const operationalStatus = req.nextUrl.searchParams.get("operationalStatus");
+
+  // Filter op operationele status (feature 4.1); ongeldige waarde → 400.
+  if (operationalStatus !== null && !isOperationalStatus(operationalStatus)) {
+    return NextResponse.json({ error: "Ongeldige operationele status" }, { status: 400 });
+  }
 
   // Soft delete: verwijderde voertuigen en gekoppelde verwijderde personen tonen
   const where = {
     deletedAt: null,
     // Multi-tenancy: admin alles, gebruiker alleen eigen voertuigen
     ...(auth!.user.role === "admin" ? {} : { ownerUserId: auth!.user.id }),
+    ...(operationalStatus ? { operationalStatus } : {}),
   };
 
   const [vehicles, total] = await Promise.all([
@@ -91,6 +99,9 @@ export async function GET(req: NextRequest) {
       notes: v.notes,
       iconEmoji: v.iconEmoji,
       isActive: v.isActive,
+      // Operationele status (feature 4.1) — náást de signaalstatus `status`.
+      operationalStatus: v.operationalStatus,
+      operationalStatusLabel: operationalStatusLabel(v.operationalStatus),
       trackerSerial: v.trackerSerial,
       trackerBrand: v.trackerBrand,
       trackerType: v.trackerType,
@@ -179,6 +190,7 @@ export async function POST(req: NextRequest) {
         trackerType: d.trackerType,
         simCardNumber: d.simCardNumber,
         trackerSource: d.trackerSource,
+        ...(d.operationalStatus ? { operationalStatus: d.operationalStatus } : {}),
         ownerUserId: auth.user.id,
       },
     });

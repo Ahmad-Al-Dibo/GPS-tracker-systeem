@@ -64,6 +64,10 @@ export const vehicleBaseSchema = z.object({
   trackerType: z.string().trim().max(60).nullable().optional(),
   simCardNumber: z.string().trim().max(30).nullable().optional(),
   trackerSource: z.enum(["physical", "app"]).default("app"),
+  // Operationele status (feature 4.1) — optioneel: default in_bedrijf.
+  operationalStatus: z
+    .enum(["in_bedrijf", "onderhoud", "stilgezet", "afgeschreven", "beschikbaar"])
+    .optional(),
 });
 
 export const locationBaseSchema = z.object({

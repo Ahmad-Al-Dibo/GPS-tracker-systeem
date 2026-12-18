@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
+import { operationalStatusLabel } from "@/lib/vehicle-status";
 
 type ReportRow = Record<string, string | number | null>;
 
@@ -96,6 +97,7 @@ export async function GET(req: NextRequest) {
         "Voertuig",
         "Groep",
         "Kenteken",
+        "OperationeleStatus",
         "LaatsteLat",
         "LaatsteLon",
         "SnelheidKmh",
@@ -117,6 +119,7 @@ export async function GET(req: NextRequest) {
             Voertuig: s.displayName ?? s.name,
             Groep: s.vehicleGroup ?? "",
             Kenteken: s.licensePlate ?? "",
+            OperationeleStatus: operationalStatusLabel(s.operationalStatus),
             LaatsteLat: s.latitude ?? "",
             LaatsteLon: s.longitude ?? "",
             SnelheidKmh: s.speedMps != null ? (s.speedMps * 3.6).toFixed(1) : "",
