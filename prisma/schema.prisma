@@ -130,6 +130,7 @@ model User {
   tasksAssigned Task[]       @relation("TaskAssignee")
   auditLogs     AuditLog[]
   notifications Notification[]
+  notificationPreference NotificationPreference?
   personsDeleted Person[]    @relation("PersonDeletedBy")
   uploadedDocuments Document[] @relation("DocumentUploadedBy")
   savedHistoryViews SavedHistoryView[]
@@ -626,6 +627,7 @@ model Event {
   assignee User?        @relation("AssignedUser", fields: [assignedUserId], references: [id], onDelete: SetNull)
   points   EventPoint[]
   tasks    Task[]
+  notifications Notification[]
 
   @@index([vehicleId, startTime])
   /// Retention filtert status IN (…) AND createdAt < cutoff — composite
@@ -751,12 +753,43 @@ model Notification {
   isRead    Boolean            @default(false) @map("is_read")
   eventId   String?            @map("event_id") @db.Uuid
   channel   NotificationChannel @default(in_app)
+  /// Dedupe-sleutel (bv. "rule:<id>:vehicle:<id>") — identieke meldingen binnen
+  /// het dedupe-venster komen op één rij met een teller (zie rules/events.ts).
+  dedupeKey   String?   @map("dedupe_key")
+  /// Hoe vaak dezelfde melding binnen het venster binnenkwam (1 = normaal).
+  dedupeCount Int       @default(1) @map("dedupe_count")
+  /// Laatste keer dat de melding binnenkwam (tijdstip van de laatste teller+1).
+  lastSeenAt  DateTime? @map("last_seen_at")
+  /// Archief (inbox 2.0): gearchiveerde meldingen staan buiten de inbox.
+  archived    Boolean   @default(false) @map("archived")
   createdAt DateTime           @default(now()) @map("created_at")
+
+  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event Event? @relation(fields: [eventId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isRead])
+  @@index([userId, archived, createdAt])
+  @@index([userId, dedupeKey, createdAt])
+  @@map("notifications")
+}
+
+/// Per-gebruiker voorkeuren voor de meldingen-inbox (feature 4.12):
+/// minimum-severity en stil-uren voor info-meldingen.
+model NotificationPreference {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @unique @map("user_id") @db.Uuid
+  /// Alleen meldingen vanaf deze severity aanmaken (info < warning < critical).
+  minSeverity Severity @default(info) @map("min_severity")
+  /// Stil-uren (lokaal, 0–23): binnen dit venster worden INFO-meldingen
+  /// gesmoord. Beide null = stil-uren uit.
+  quietHoursStart Int? @map("quiet_hours_start")
+  quietHoursEnd   Int? @map("quiet_hours_end")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([userId, isRead])
-  @@map("notifications")
+  @@map("notification_preferences")
 }
 
 // ─── Settings ───────────────────────────────────────────
