@@ -3,6 +3,7 @@
 // (geen wachtwoorden, API-keys, sessie-cookies).
 import { randomUUID } from "node:crypto";
 import { recordAppError } from "@/lib/error-log";
+import { createRing } from "@/lib/ring-buffer";
 
 type Level = "debug" | "info" | "warn" | "error";
 type Fields = Record<string, unknown>;
@@ -21,24 +22,23 @@ export type RequestLogEntry = {
   status?: number;
 };
 
-const REQUEST_RING: RequestLogEntry[] = [];
-const REQUEST_RING_MAX = 500;
+const REQUEST_RING = createRing<RequestLogEntry>(500);
 
 function pushRequestEntry(e: RequestLogEntry) {
   REQUEST_RING.push(e);
-  if (REQUEST_RING.length > REQUEST_RING_MAX) REQUEST_RING.shift();
 }
 
 /** Laatste N request-logregels (nieuwste eerst). */
 export function getRequestLog(limit = 80): RequestLogEntry[] {
-  return REQUEST_RING.slice(-limit).reverse();
+  return REQUEST_RING.tail(limit);
 }
 
 /** Aggregaten voor de grafiek op de developer-pagina. */
 export function getRequestStats(windowMinutes = 30) {
   const since = Date.now() - windowMinutes * 60_000;
-  const requests = REQUEST_RING.filter((e) => e.msg === "request" && e.ts >= since);
-  const problems = REQUEST_RING.filter(
+  const all = REQUEST_RING.entries();
+  const requests = all.filter((e) => e.msg === "request" && e.ts >= since);
+  const problems = all.filter(
     (e) => e.ts >= since && (e.level === "error" || e.level === "warn")
   );
 
