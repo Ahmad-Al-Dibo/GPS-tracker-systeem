@@ -8,6 +8,15 @@ export function jsonError(message: string, status: number) {
   return NextResponse.json({ error: message }, { status });
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Guard voor [id]-routes: een niet-UUID (bv. een kenteken of "rdw" in de
+ * URL) gaf anders een Prisma-fout → lege HTTP 500. Retourneert 404 bij
+ * ongeldige ids, anders null (doorgaan). */
+export function requireUuid(id: string): NextResponse | null {
+  return UUID_RE.test(id) ? null : jsonError("Niet gevonden", 404);
+}
+
 /** Vereist ingelogde gebruiker. */
 export async function requireAuth(): Promise<
   { auth: AuthContext; res?: undefined } | { auth?: undefined; res: NextResponse }

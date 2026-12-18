@@ -1,7 +1,7 @@
 // Voertuig API: GET (detail), PATCH (bewerken), DELETE (soft delete) + ?permanent=true
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { requireAuth, requireAdmin } from "@/lib/api-helpers";
+import { requireAuth, requireAdmin, requireUuid } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { deviceConnectionState, sourceTrackingState, liveSpeedKmh, lastKnownSpeedKmh, connectionStateLabel } from "@/lib/tracking-state";
 import { vehicleBaseSchema } from "@/lib/validation";
@@ -21,6 +21,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
   if (res) return res;
 
   const { id } = await params;
+  // Niet-UUID (bv. kenteken in de URL) → nette 404 i.p.v. Prisma-500.
+  const badId = requireUuid(id);
+  if (badId) return badId;
   const vehicle = await prisma.ingestSource.findUnique({
     where: { id },
     include: {
@@ -107,6 +110,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (res) return res;
 
   const { id } = await params;
+  const badId = requireUuid(id);
+  if (badId) return badId;
   const existing = await prisma.ingestSource.findUnique({ where: { id } });
   if (!existing || existing.deletedAt) {
     return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
@@ -160,6 +165,8 @@ export async function DELETE(req: NextRequest, { params }: Params) {
   const confirm = url.searchParams.get("confirm") === "true";
 
   const { id } = await params;
+  const badId = requireUuid(id);
+  if (badId) return badId;
   const existing = await prisma.ingestSource.findUnique({
     where: { id },
     include: {
