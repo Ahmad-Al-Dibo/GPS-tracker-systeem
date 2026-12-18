@@ -13,9 +13,11 @@ trackers (app + hardware) — en alles documenteren in gewone taal.
 **30/30 testscripts geslaagd · 500+ individuele controles · 0 fouten in
 lint/typecheck/build · 420/420 records onder load.**
 
-> **Update 18-12 (avond):** feature **4.12 Meldingen-inbox 2.0** opgeleverd —
-> alle30 scripts (incl. nieuw `test:notifications`, 39 checks) opnieuw groen
-> na de wijzigingen. Zie `STATUS.md` taak 21.
+> **Update 18-12 (avond):** features **4.12 Meldingen-inbox 2.0**, **4.1
+> Voertuig-statussen** en **4.2 Onderhoudstrackers** opgeleverd — inmiddels
+> **32 testscripts** (30 + `test:vehicle-status` 15/15 + `test:maintenance`
+> 34/34), allemaal groen op `documentations-and-planning`. Zie `STATUS.md`
+> taak 21.
 
 ## Omgeving
 
