@@ -3,6 +3,7 @@
 // Regels-pagina: iedereen mag bekijken; alleen admin maakt/bewerkt/verwijdert
 import { useCallback, useEffect, useState } from "react";
 import { ErrorBanner } from "@/components/ui";
+import { apiRequest, jsonRequest } from "@/lib/http";
 import { Modal } from "@/components/modal";
 
 type RuleCondition = {
@@ -146,15 +147,13 @@ export default function RulesPage() {
   });
 
   const load = useCallback(async () => {
+    // D12: gedeelde apiRequests i.p.v. ruwe fetch + json.
     const [meRes, rulesRes] = await Promise.all([
-      fetch("/api/me"),
-      fetch("/api/rules"),
+      apiRequest<{ role: string }>("/api/me"),
+      apiRequest<{ rules: Rule[] }>("/api/rules"),
     ]);
-    if (meRes.ok) setMe(await meRes.json());
-    if (rulesRes.ok) {
-      const d = await rulesRes.json();
-      setRules(d.rules);
-    }
+    if (meRes.ok) setMe(meRes.data);
+    if (rulesRes.ok) setRules(rulesRes.data.rules);
   }, []);
 
   useEffect(() => {
@@ -213,40 +212,31 @@ export default function RulesPage() {
     };
 
     try {
+      // D12: apiRequest + jsonRequest i.p.v. ruwe fetch.
       const url = editing ? `/api/rules/${editing.id}` : "/api/rules";
-      const method = editing ? "PATCH" : "POST";
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        setError(data?.error ?? `Fout ${res.status}`);
+      const r = await apiRequest(url, jsonRequest(editing ? "PATCH" : "POST", payload));
+      if (!r.ok) {
+        setError(r.error);
         return;
       }
       setShowForm(false);
       setEditing(null);
       void load();
-    } catch {
-      setError("Netwerkfout");
     } finally {
       setSaving(false);
     }
   }
 
   async function toggleEnabled(rule: Rule) {
-    await fetch(`/api/rules/${rule.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled: !rule.enabled }),
-    });
+    // D12: apiRequest vangt netfouten op (voorheen onbehandelde reject);
+    // lijst altijd verversen, net als voorheen.
+    await apiRequest(`/api/rules/${rule.id}`, jsonRequest("PATCH", { enabled: !rule.enabled }));
     void load();
   }
 
   async function deleteRule(id: string) {
     if (!confirm("Regel verwijderen?")) return;
-    await fetch(`/api/rules/${id}`, { method: "DELETE" });
+    await apiRequest(`/api/rules/${id}`, { method: "DELETE" });
     void load();
   }
 
