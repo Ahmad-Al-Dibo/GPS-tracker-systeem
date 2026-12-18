@@ -17,6 +17,7 @@ export type RetentionResult = {
   eventRetentionDays: number;
   deletedPoints: number;
   deletedEvents: number;
+  deletedNotifications: number;
   batches: number;
 };
 
@@ -73,11 +74,28 @@ export async function runRetentionCleanup(now: Date = new Date()): Promise<Reten
     (ids) => prisma.event.deleteMany({ where: { id: { in: ids } } }).then((r) => r.count)
   );
 
+  // Meldingen-inbox (feature 4.12): géén ongelezen inbox-items weggooien —
+  // alleen meldingen die gelezen of gearchiveerd zijn en de event-retentie
+  // voorbij zijn. Idempotent: tweede draai vindt niets meer.
+  const notifications = await deleteBatches(
+    () =>
+      prisma.notification.findMany({
+        where: {
+          createdAt: { lt: eventCutoff },
+          OR: [{ isRead: true }, { archived: true }],
+        },
+        select: { id: true },
+        take: BATCH_SIZE,
+      }),
+    (ids) => prisma.notification.deleteMany({ where: { id: { in: ids } } }).then((r) => r.count)
+  );
+
   return {
     pointRetentionDays,
     eventRetentionDays,
     deletedPoints: points.deleted,
     deletedEvents: events.deleted,
-    batches: points.batches + events.batches,
+    deletedNotifications: notifications.deleted,
+    batches: points.batches + events.batches + notifications.batches,
   };
 }
