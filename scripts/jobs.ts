@@ -11,6 +11,7 @@
  */
 import { runDueJobs, JOB_DEADLINE_CHECK } from "@/lib/jobs/runner";
 import { runRetentionCleanup } from "@/lib/jobs/retention";
+import { runNotificationDispatch } from "@/lib/jobs/notification-dispatch";
 import { processStaleEvents } from "@/lib/rules/events";
 import { prisma } from "@/lib/db";
 
@@ -69,6 +70,19 @@ async function runOnce(label: string): Promise<{ failed: number }> {
   } catch (err) {
     failed += 1;
     console.error(`[jobs] ${label}: processStaleEvents mislukt:`, err);
+  }
+  // Meldcentrale (4.6): retries + escalatie — elke tick, geen slot nodig
+  // (deliveries hebben hun eigen attempts/backoff-state).
+  try {
+    const disp = await runNotificationDispatch();
+    if (disp.retried > 0 || disp.escalations > 0) {
+      console.log(
+        `[jobs] ${label}: dispatch (retry ${disp.retried}, verzonden ${disp.sent}, mislukt ${disp.failed}, escalaties ${disp.escalations})`
+      );
+    }
+  } catch (err) {
+    failed += 1;
+    console.error(`[jobs] ${label}: notification-dispatch mislukt:`, err);
   }
   await runRetentionSlot(label);
   return { failed };
