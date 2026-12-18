@@ -6,23 +6,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
+import { locationBaseSchema } from "@/lib/validation";
 import { validateLocationWindow } from "@/lib/locations/window";
-import { z } from "zod";
+import { serializeLocation } from "@/lib/locations/serialize";
 import type { Prisma } from "@prisma/client";
 
-const locationSchema = z.object({
-  name: z.string().trim().min(1, "Naam is verplicht").max(120),
-  address: z.string().trim().min(1, "Adres is verplicht").max(300),
-  latitude: z.number().finite().min(-90).max(90),
-  longitude: z.number().finite().min(-180).max(180),
-  geocodeProvider: z.enum(["photon", "nominatim", "manual"]).optional(),
-  geocodeLabel: z.string().trim().max(300).nullable().optional(),
-  type: z.enum(["permanent", "temporary"]).default("permanent"),
-  startsAt: z.string().datetime({ offset: true }).nullable().optional(),
-  expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
-  notes: z.string().trim().max(1000).nullable().optional(),
-  color: z.string().trim().max(20).nullable().optional(),
-});
+// D11: POST-variant = base direct (create met verplichte naam/adres/coords).
+const locationSchema = locationBaseSchema;
 
 /** Actieve filter: permanent; temporary met venster dat nu overlapt. */
 function activeLocationWhere(now: Date): Prisma.ManagedLocationWhereInput {
@@ -96,18 +86,7 @@ export async function GET(req: NextRequest) {
   });
 
   return NextResponse.json({
-    locations: locations.map((l) => ({
-      ...l,
-      startsAt: l.startsAt?.toISOString() ?? null,
-      expiresAt: l.expiresAt?.toISOString() ?? null,
-      deletedAt: l.deletedAt?.toISOString() ?? null,
-      createdAt: l.createdAt.toISOString(),
-      updatedAt: l.updatedAt.toISOString(),
-      isExpired:
-        l.type === "temporary" &&
-        ((l.expiresAt != null && l.expiresAt.getTime() <= now.getTime()) ||
-          (l.startsAt != null && l.startsAt.getTime() > now.getTime())),
-    })),
+    locations: locations.map((l) => serializeLocation(l, now)),
     serverTime: now.toISOString(),
   });
 }

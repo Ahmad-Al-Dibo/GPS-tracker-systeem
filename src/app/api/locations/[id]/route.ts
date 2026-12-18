@@ -4,39 +4,13 @@ import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { validateLocationWindow } from "@/lib/locations/window";
-import { z } from "zod";
+import { serializeLocation } from "@/lib/locations/serialize";
+import { locationBaseSchema } from "@/lib/validation";
 
-const locationUpdateSchema = z.object({
-  name: z.string().trim().min(1).max(120).optional(),
-  address: z.string().trim().min(1).max(300).optional(),
-  latitude: z.number().finite().min(-90).max(90).optional(),
-  longitude: z.number().finite().min(-180).max(180).optional(),
-  geocodeProvider: z.enum(["photon", "nominatim", "manual"]).optional(),
-  geocodeLabel: z.string().trim().max(300).nullable().optional(),
-  type: z.enum(["permanent", "temporary"]).optional(),
-  startsAt: z.string().datetime({ offset: true }).nullable().optional(),
-  expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
-  notes: z.string().trim().max(1000).nullable().optional(),
-  color: z.string().trim().max(20).nullable().optional(),
-});
+// D11: PATCH-variant = base.partial() — dezelfde velddefinitie als POST.
+const locationUpdateSchema = locationBaseSchema.partial();
 
 type Params = { params: Promise<{ id: string }> };
-
-function serialize(l: {
-  id: string; name: string; address: string; latitude: number; longitude: number;
-  geocodeProvider: string | null; geocodeLabel: string | null; type: string;
-  startsAt: Date | null; expiresAt: Date | null; notes: string | null; color: string | null;
-  deletedAt: Date | null; createdAt: Date; updatedAt: Date;
-}) {
-  return {
-    ...l,
-    startsAt: l.startsAt?.toISOString() ?? null,
-    expiresAt: l.expiresAt?.toISOString() ?? null,
-    deletedAt: l.deletedAt?.toISOString() ?? null,
-    createdAt: l.createdAt.toISOString(),
-    updatedAt: l.updatedAt.toISOString(),
-  };
-}
 
 export async function GET(_req: NextRequest, { params }: Params) {
   const { auth, res } = await requireAuth();
@@ -51,7 +25,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   if (auth.user.role !== "admin" && location.createdById !== auth.user.id) {
     return NextResponse.json({ error: "Geen toegang tot deze locatie" }, { status: 403 });
   }
-  return NextResponse.json(serialize(location));
+  return NextResponse.json(serializeLocation(location));
 }
 
 export async function PATCH(req: NextRequest, { params }: Params) {
@@ -92,7 +66,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   const updated = await prisma.managedLocation.update({ where: { id }, data: d });
   await logAudit(auth.user.id, "location.updated", "location", id, { name: updated.name });
-  return NextResponse.json(serialize(updated));
+  return NextResponse.json(serializeLocation(updated));
 }
 
 /** DELETE — soft delete (prullenbak-gedrag binnen de module). */

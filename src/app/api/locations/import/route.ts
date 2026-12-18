@@ -3,9 +3,8 @@
 // DB; de client importeert goedgekeurde rijen via /api/locations/batch.
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-helpers";
-import { parseImportContent, dedupeKey } from "@/lib/locations/import";
+import { parseImportContent, loadExistingLocationKeys, isDuplicateKey } from "@/lib/locations/import";
 import { geocode } from "@/lib/geocode";
-import { prisma } from "@/lib/db";
 import { z } from "zod";
 
 const importSchema = z.object({
@@ -60,17 +59,12 @@ export async function POST(req: NextRequest) {
 
   const parsedFile = parseImportContent(content, format);
 
-  // Dedupe tegen DB (niet-verwijderde locaties) — tenancy (B10): niet-admins
-  // dedupen alleen tegen eigen rijen; andermans locaties mogen een import
-  // niet blokkeren (ze zijn ook niet zichtbaar in de lijst).
-  const existing = await prisma.managedLocation.findMany({
-    where: {
-      deletedAt: null,
-      ...(auth.user.role === "admin" ? {} : { createdById: auth.user.id }),
-    },
-    select: { name: true, address: true },
-  });
-  const existingKeys = new Set(existing.map(dedupeKey));
+  // Dedupe tegen DB — tenancy (B10): niet-admins dedupen alleen tegen eigen
+  // rijen; andermans locaties mogen een import niet blokkeren (ze zijn ook
+  // niet zichtbaar in de lijst). Gedeelde helper (D9).
+  const existingKeys = await loadExistingLocationKeys(
+    auth.user.role === "admin" ? null : auth.user.id
+  );
 
   const seen = new Set<string>();
   const rows: RowResult[] = [];
@@ -82,13 +76,11 @@ export async function POST(req: NextRequest) {
   let timeBudgetHit = false;
 
   for (const r of parsedFile.rows) {
-    const key = dedupeKey(r);
-    if (existingKeys.has(key) || seen.has(key)) {
+    if (isDuplicateKey(existingKeys, seen, r)) {
       duplicates++;
       rows.push({ ...r, status: "duplicate" });
       continue;
     }
-    seen.add(key);
 
     if (geocodeBudget > 0 && Date.now() < deadline) {
       geocodeBudget--;
