@@ -468,6 +468,8 @@ of PostGIS (`geography` + GIST-index) — nu overbodig.
 | 10 | Rapportplanning & automatische versturing | **M** | e-mailkanaal (6) | `src/app/api/reports/route.ts`, `src/lib/jobs/runner.ts` |
 | 11 | Teltonika uitgaande commando's (DOUT1, status) | **L** | `teltonika/server.mjs` + protocoltests | `teltonika/server.mjs`, nieuw `/api/trackers/[id]/command` |
 | 12 | Meldingen-inbox 2.0 (voorkeuren, dedupe, archief) | **S/M** | SSE-uitbreiding (§3.6.1) | `src/app/api/notifications/route.ts`, `layout.tsx`, retentie |
+| 13 | Kenteken-gegevens ophalen (RDW Open Data) | **M** | publieke RDW-API, geocode-proxy-patroon | nieuw `src/lib/rdw.ts`, `src/app/api/vehicles/rdw/route.ts`, voertuig-formulieren |
+| 14 | Dagelijkse APK-check op vast uur (auto voor auto) | **M** | 4.13 (APK-datum) + job-slot-patroon | `prisma/schema.prisma` (`apkExpiresAt`), nieuw `src/lib/jobs/apk-check.ts`, `scripts/jobs.ts`, `/api/settings` |
 
 ### 4.1 Voertuig-statussen (operationele levenscyclus)
 
@@ -732,6 +734,49 @@ of PostGIS (`geography` + GIST-index) — nu overbodig.
   pagina), nieuwe pagina `src/app/app/(fleet)/notifications/page.tsx` +
   `NAV_ITEMS` in `src/app/app/(fleet)/layout.tsx`,
   `src/lib/rules/events.ts::createNotifications` (dedupe).
+
+### 4.13 Kenteken-gegevens ophalen (RDW Open Data)
+
+- **Omschrijving:** auto-gegevens hoeven **niet** automatisch gevuld te worden
+  — de beheerder kan ze op kenteken ophalen: een knop "Gegevens ophalen bij
+  kenteken" in het voertuig-aanmaak/-detailformulier haalt merk, type,
+  brandstof, toelating en APK-vervaldatum op via de publieke **RDW Open
+  Data**-API en stelt de velden voor vóór opslaan (nooit stilzwijgend
+  overschrijven — handmatig ingevulde waarden blijven leidend).
+- **Waarom waardevol:** het kenteken is de enige sleutel die een klant betrouwbaar
+  heeft; dit scheelt invoerfouten, levert brandstof/voertuigtype gratis en is
+  de betrouwbare bron voor de APK-check (4.14).
+- **Moeite:** M (server-proxy + kentekenvalidatie + voorstel-UI; publieke API
+  zonder key).
+- **Afhankelijkheden:** RDW Open Data (`opendata.rdw.nl`), rate-limit/timeout-
+  patroon uit `src/lib/geocode.ts` hergebruiken, NL-kentekenformaat-validatie.
+- **Uit te breiden code:** nieuw `src/lib/rdw.ts` + `src/app/api/vehicles/rdw/route.ts`,
+  `src/app/app/(fleet)/vehicles/page.tsx` en `vehicles/[id]/page.tsx` (knop +
+  voorstel-dialog), `prisma/schema.prisma` (velden `apkExpiresAt`, `fuelType`
+  op `IngestSource` — additieve migratie + backfill uit de API bij ophalen).
+
+### 4.14 Dagelijkse APK-check op vast uur (auto voor auto)
+
+- **Omschrijving:** elke dag op een **configureerbaar uur** (Instellingen,
+  standaard 07:00 Europe/Amsterdam) loopt een job het wagenpark **in volgorde,
+  auto voor auto** na: is de APK vervallen of nadert hij binnen X dagen?
+  De APK-datum komt uit 4.13 (ophalen bij kenteken) of uit het handmatige
+  veld. Per voertuig met een APK die "in de maand is" → **melding** (in-app,
+  later het kanaal uit 6) en optioneel een taak; idempotent per dag
+  (slot-key patroon uit `scripts/jobs.ts`) zodat een voertuig maar één keer
+  per dag meldt en de volgorde bepaald is (order by kenteken/naam).
+- **Waarom waardevol:** de APK is een wettelijke verplichting met hoge
+  boetes — precies het type melding waar een vlootbeheerder op zit te wachten
+  en waarvoor mensen nu een spreadsheet bijhouden. Combineert met 4.2
+  (onderhoudstrackers) tot één "voertuig is aan de beurt"-signaal.
+- **Moeite:** M (job + datumbron + settings-uur + melding; deels overlapt met 4.2).
+- **Afhankelijkheden:** 4.13 of handmatig `apkExpiresAt`; job-runner met
+  vast-uur-slot; Instellingen (uur + drempel-dagen).
+- **Uit te breiden code:** `prisma/schema.prisma` (`IngestSource.apkExpiresAt`),
+  nieuw `src/lib/jobs/apk-check.ts` + registratie in `src/lib/jobs/runner.ts`
+  + slot in `scripts/jobs.ts` (vast uur i.p.v. interval), `src/app/api/settings/route.ts`
+  (`apkCheckHour`, `apkWarnDays`), notificatie via `src/lib/rules/events.ts`
+  of de dispatch-laag (6), meldingstekst met kenteken + vervaldatum.
 
 ---
 
