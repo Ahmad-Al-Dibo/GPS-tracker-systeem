@@ -33,6 +33,7 @@
     "test:maintenance": "tsx scripts/test-maintenance.mts",
     "test:meldcentrale": "tsx scripts/test-meldcentrale.mts",
     "test:report-planning": "tsx scripts/test-report-planning.mts",
+    "test:fuel": "tsx scripts/test-fuel.mts",
     "test:authz": "node scripts/test-authz.mjs",
     "test:selection": "node scripts/test-selection.mjs",
     "test:uploads": "node scripts/test-uploads.mjs",
