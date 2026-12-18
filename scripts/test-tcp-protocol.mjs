@@ -30,6 +30,7 @@ import http from 'node:http'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { crc16 } from '../teltonika/crc16.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -40,15 +41,13 @@ function check(name, ok, detail = '') {
   if (!ok) failures++
 }
 
-// ── CRC + framebouw (zelfde algoritme als de server, bewezen met echte frames)
-function crc16(buf) {
-  let crc = 0x0000
-  for (const byte of buf) {
-    crc ^= byte
-    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xa001 : crc >>> 1
-  }
-  return crc & 0xffff
-}
+// ── CRC + framebouw (gedeelde implementatie, zie teltonika/crc16.mjs) ───────
+// Bekende-vector-guard (audit D1): CRC-16/ARC check value voor "123456789".
+check(
+  'crc16 bekende vector "123456789" = 0xBB3D',
+  crc16(Buffer.from('123456789')) === 0xbb3d,
+  `kreeg 0x${crc16(Buffer.from('123456789')).toString(16)}`
+)
 
 function buildFrame(payload) {
   const head = Buffer.alloc(8)

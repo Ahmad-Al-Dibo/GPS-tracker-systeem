@@ -104,19 +104,8 @@ function unregisterConnection(imei, socket) {
   if (cur && cur.socket === socket) connections.delete(imei)
 }
 
-// CRC-16/IBM (poly 0x8005, reflected 0xA001, init 0x0000) — volgens de
-// officiele Teltonika-wiki ("CRC-16/IBM is used"), geverifieerd tegen echte
-// FMC920-frames: trailer = 00 00 + CRC16 BE (zie scripts/crc-investigation.mjs).
-function crc16(buf) {
-  let crc = 0x0000
-  for (const byte of buf) {
-    crc ^= byte
-    for (let bit = 0; bit < 8; bit++) {
-      crc = crc & 1 ? (crc >>> 1) ^ 0xa001 : crc >>> 1
-    }
-  }
-  return crc & 0xffff
-}
+// CRC-16/IBM — gedeelde implementatie (audit D1), zie ./crc16.mjs
+import { crc16 } from './crc16.mjs'
 
 /**
  * Parse de IO-sectie vanaf `pos` voor codec 8 (1-byte IDs, 1-byte counts)

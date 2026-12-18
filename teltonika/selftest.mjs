@@ -1,4 +1,5 @@
 import net from 'node:net'
+import { crc16 } from './crc16.mjs'
 
 /**
  * Zelftest/regressietest: draait tegen de lopende server op 127.0.0.1:5027.
@@ -10,17 +11,6 @@ import net from 'node:net'
 
 const HOST = process.env.AVL_HOST ?? '127.0.0.1'
 const PORT = Number(process.env.AVL_PORT ?? 5027)
-
-function crc16(buf) {
-  // CRC-16/IBM (poly 0x8005, reflected 0xA001, init 0x0000) — dezelfde
-  // als server.mjs en het echte FMC920-device (Teltonika AVL-spec).
-  let crc = 0x0000
-  for (const byte of buf) {
-    crc ^= byte
-    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xa001 : crc >>> 1
-  }
-  return crc & 0xffff
-}
 
 function frame(payload) {
   // echte FMC920-vorm: preamble(4) | length(4) | payload | crc(4)

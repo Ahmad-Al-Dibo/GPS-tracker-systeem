@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import net from "node:net";
 import { PrismaClient } from "@prisma/client";
+import { crc16 } from "../teltonika/crc16.mjs";
 try {
   const env = readFileSync(new URL("../.env", import.meta.url), "utf8");
   for (const line of env.split(/\r?\n/)) {
@@ -25,14 +26,6 @@ function check(name, ok, detail = "") {
   if (!ok) failures++;
 }
 
-function crc16(buf) {
-  let crc = 0x0000;
-  for (const byte of buf) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xa001 : crc >>> 1;
-  }
-  return crc & 0xffff;
-}
 function buildFrame(ts, lat, lon, round) {
   const parts = [];
   const tsBuf = Buffer.alloc(8); tsBuf.writeBigUInt64BE(BigInt(ts)); parts.push(tsBuf, Buffer.from([1]));

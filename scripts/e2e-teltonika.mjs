@@ -9,6 +9,7 @@ const TCP_PORT = 5027;
 // .env inlezen voor ADMIN_PASSWORD
 import { readFileSync } from "node:fs";
 import net from "node:net";
+import { crc16 } from "../teltonika/crc16.mjs";
 try {
   const env = readFileSync(new URL("../.env", import.meta.url), "utf8");
   for (const line of env.split(/\r?\n/)) {
@@ -16,17 +17,6 @@ try {
     if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
   }
 } catch {}
-
-function crc16(buf) {
-  // CRC-16/IBM (poly 0x8005, reflected 0xA001, init 0) — zelfde algoritme als
-  // teltonika/server.mjs, geverifieerd tegen echte FMC920-frames.
-  let crc = 0x0000;
-  for (const byte of buf) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xa001 : crc >>> 1;
-  }
-  return crc & 0xffff;
-}
 
 function buildCodec8ERecord({ ts, lat, lon, speedKmh, sats, ignition }) {
   const parts = [];
