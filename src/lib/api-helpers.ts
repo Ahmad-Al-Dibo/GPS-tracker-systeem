@@ -119,6 +119,16 @@ export async function resolveDocumentEntityAccess(
     });
     return person ? { entityType, entityId } : null;
   }
+  if (entityType === "report") {
+    // Gepland rapport (4.10): creator of admin mag de opgeslagen CSV zien.
+    const schedule = await prisma.reportSchedule.findFirst({
+      where: { id: entityId },
+      select: { id: true, createdBy: true },
+    });
+    if (!schedule) return null;
+    const allowed = auth.user.role === "admin" || schedule.createdBy === auth.user.id;
+    return allowed ? { entityType, entityId } : null;
+  }
   return null;
 }
 
@@ -148,6 +158,16 @@ export async function resolveDocumentEntityAccessBatch(
       select: { id: true },
     });
     return persons.map((p) => p.id);
+  }
+  if (entityType === "report") {
+    const schedules = await prisma.reportSchedule.findMany({
+      where: {
+        id: { in: entityIds },
+        ...(auth.user.role === "admin" ? {} : { createdBy: auth.user.id }),
+      },
+      select: { id: true },
+    });
+    return schedules.map((s) => s.id);
   }
   return [];
 }

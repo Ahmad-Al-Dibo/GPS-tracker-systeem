@@ -34,7 +34,7 @@ export function FileUploader({
   compact = false,
   onUploaded,
 }: {
-  entityType: "vehicle" | "person";
+  entityType: "vehicle" | "person" | "report";
   entityId: string;
   label: string;
   accept?: string;
@@ -210,7 +210,11 @@ export function DocumentList({
 }
 
 /** Haalt de bijlagen van een entiteit op (met verversfunctie). */
-export function useDocuments(entityType: "vehicle" | "person", entityId: string, kind?: "photo" | "document") {
+export function useDocuments(
+  entityType: "vehicle" | "person" | "report",
+  entityId: string,
+  kind?: "photo" | "document"
+) {
   const [documents, setDocuments] = useState<UploadDocument[]>([]);
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
