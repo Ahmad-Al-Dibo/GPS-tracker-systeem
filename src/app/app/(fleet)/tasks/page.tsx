@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { ErrorBanner } from "@/components/ui";
 import { Modal } from "@/components/modal";
+import { apiRequest, jsonRequest } from "@/lib/http";
 import type { MapLocation } from "@/components/tracking-map";
 
 const TrackingMap = dynamic(() => import("@/components/tracking-map"), {
@@ -119,23 +120,15 @@ export default function TasksPage() {
 
   const load = useCallback(async () => {
     const params = statusFilter ? `?status=${statusFilter}` : "";
-    const [tRes, vRes, pRes] = await Promise.all([
-      fetch(`/api/tasks${params}`),
-      fetch("/api/vehicles"),
-      fetch("/api/persons"),
+    // D12: drie gedeelde apiRequests i.p.v. ruwe fetch + json per rij.
+    const [tasksRes, vehiclesRes, personsRes] = await Promise.all([
+      apiRequest<{ tasks: Task[] }>(`/api/tasks${params}`),
+      apiRequest<{ vehicles: VehicleOption[] }>("/api/vehicles"),
+      apiRequest<{ persons: PersonOption[] }>("/api/persons"),
     ]);
-    if (tRes.ok) {
-      const d = await tRes.json();
-      setTasks(d.tasks);
-    }
-    if (vRes.ok) {
-      const d = await vRes.json();
-      setVehicles(d.vehicles);
-    }
-    if (pRes.ok) {
-      const d = await pRes.json();
-      setPersons(d.persons);
-    }
+    if (tasksRes.ok) setTasks(tasksRes.data.tasks);
+    if (vehiclesRes.ok) setVehicles(vehiclesRes.data.vehicles);
+    if (personsRes.ok) setPersons(personsRes.data.persons);
   }, [statusFilter]);
 
   useEffect(() => {
@@ -170,32 +163,28 @@ export default function TasksPage() {
     const seq = ++geoSeqRef.current;
     const timer = setTimeout(async () => {
       setValidation((v) => ({ ...v, geocodeStatus: "pending" }));
-      try {
-        const res = await fetch(`/api/geocode?q=${encodeURIComponent(addr)}`);
-        const d = await res.json().catch(() => null);
-        if (seq !== geoSeqRef.current) return;
-        const first = res.ok && Array.isArray(d?.results) ? d.results[0] : null;
-        if (first && typeof first.latitude === "number" && typeof first.longitude === "number") {
-          setValidation((v) => ({
-            ...v,
-            geocodeStatus: "valid",
-            geocodeLabel: typeof first.label === "string" ? first.label : addr,
-            latitude: first.latitude,
-            longitude: first.longitude,
-          }));
-        } else {
-          setValidation((v) => ({
-            ...v,
-            geocodeStatus: "invalid",
-            geocodeLabel: "",
-            latitude: null,
-            longitude: null,
-          }));
-        }
-      } catch {
-        if (seq === geoSeqRef.current) {
-          setValidation((v) => ({ ...v, geocodeStatus: "invalid" }));
-        }
+      // D12: apiRequest vangt netwerkfouten zelf → invalid i.p.v. exceptie.
+      const r = await apiRequest<{ results?: { latitude: number; longitude: number; label?: string }[] }>(
+        `/api/geocode?q=${encodeURIComponent(addr)}`
+      );
+      if (seq !== geoSeqRef.current) return;
+      const first = r.ok && Array.isArray(r.data.results) && r.data.results.length > 0 ? r.data.results[0] : null;
+      if (first && typeof first.latitude === "number" && typeof first.longitude === "number") {
+        setValidation((v) => ({
+          ...v,
+          geocodeStatus: "valid",
+          geocodeLabel: typeof first.label === "string" ? first.label : addr,
+          latitude: first.latitude,
+          longitude: first.longitude,
+        }));
+      } else {
+        setValidation((v) => ({
+          ...v,
+          geocodeStatus: "invalid",
+          geocodeLabel: "",
+          latitude: null,
+          longitude: null,
+        }));
       }
     }, 600);
     return () => clearTimeout(timer);
@@ -227,10 +216,10 @@ export default function TasksPage() {
       }
     }
     try {
-      const res = await fetch("/api/tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      // D12: apiRequest + jsonRequest i.p.v. ruwe fetch.
+      const r = await apiRequest(
+        "/api/tasks",
+        jsonRequest("POST", {
           title: form.title.trim(),
           description: form.description.trim() || null,
           priority: form.priority,
@@ -250,11 +239,10 @@ export default function TasksPage() {
                 radiusM: validation.radiusM,
               }
             : null,
-        }),
-      });
-      if (!res.ok) {
-        const d = await res.json().catch(() => null);
-        setError(d?.error ?? `Fout ${res.status}`);
+        })
+      );
+      if (!r.ok) {
+        setError(r.error);
         return;
       }
       setShowForm(false);
@@ -279,17 +267,16 @@ export default function TasksPage() {
   }
 
   async function updateStatus(id: string, status: string) {
-    await fetch(`/api/tasks/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
+    // D12: apiRequest vangt netfouten op (voorheen onbehandelde reject);
+    // net als voorheen wordt de lijst altijd ververst zodat de UI terugveert
+    // naar de serverstate als het PATCHen mislukt.
+    await apiRequest(`/api/tasks/${id}`, jsonRequest("PATCH", { status }));
     void load();
   }
 
   async function deleteTask(id: string) {
     if (!confirm("Taak verwijderen?")) return;
-    await fetch(`/api/tasks/${id}`, { method: "DELETE" });
+    await apiRequest(`/api/tasks/${id}`, { method: "DELETE" });
     void load();
   }
 
