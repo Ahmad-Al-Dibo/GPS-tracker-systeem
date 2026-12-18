@@ -10,8 +10,12 @@ trackers (app + hardware) — en alles documenteren in gewone taal.
 
 ## Uitslag in één regel
 
-**29/29 testscripts geslaagd · 500+ individuele controles · 0 fouten in
+**30/30 testscripts geslaagd · 500+ individuele controles · 0 fouten in
 lint/typecheck/build · 420/420 records onder load.**
+
+> **Update 18-12 (avond):** feature **4.12 Meldingen-inbox 2.0** opgeleverd —
+> alle30 scripts (incl. nieuw `test:notifications`, 39 checks) opnieuw groen
+> na de wijzigingen. Zie `STATUS.md` taak 21.
 
 ## Omgeving
 
@@ -89,13 +93,14 @@ modals/mobiele drawer/dev-console — allemaal groen.
 - 10-secondenprofiel: 70 apparaten × 6 rondes = **420/420 records** in ~56 s,
   server bleef gezond (`status: ok`) ✅
 
-## Testscripts-overzicht (29/29)
+## Testscripts-overzicht (30/30)
 
 | Categorie | Scripts |
 |---|---|
 | Systeem/flows | `test:flows` (nieuw, 28 checks + 1 info), `test:e2e` |
 | Auth | `test:session`, `test:2fa`, `test:authz` (37), `test:selection` |
 | Regelwerk | `test:rules`, `test:task-validation`, `test:jobs` |
+| Meldingen | `test:notifications` (nieuw, 39 checks — inbox 2.0, dedupe, voorkeuren) |
 | Prullenbak/entiteiten | `test:trash` (72), `test:locations` (59) |
 | Ingest/trackers | `test:trackers` (35), `test:dedupe`, `test:ingest`, `test:ingest-edge`, `test:teltonika`, `test:tcp-protocol` (30) |
 | Interface (Playwright) | `test:map`, `test:mobile`, `test:modals`, `test:trackers-ui`, `test:dev-console` |

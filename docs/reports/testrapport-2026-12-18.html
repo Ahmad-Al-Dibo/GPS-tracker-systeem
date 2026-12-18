@@ -55,8 +55,8 @@
 
 <div class="wrap">
   <div class="cards">
-    <div class="card ok"><div class="num">29/29</div><div class="lbl">Testscripts geslaagd</div></div>
-    <div class="card ok"><div class="num">500+</div><div class="lbl">Individuele controles</div></div>
+    <div class="card ok"><div class="num">30/30</div><div class="lbl">Testscripts geslaagd</div></div>
+    <div class="card ok"><div class="num">540+</div><div class="lbl">Individuele controles</div></div>
     <div class="card ok"><div class="num">0</div><div class="lbl">Fouten (lint · typecheck · build)</div></div>
     <div class="card info"><div class="num">420/420</div><div class="lbl">Records onder load (70 trackers)</div></div>
     <div class="card wait"><div class="num">2</div><div class="lbl">Nog te testen met echte hardware</div></div>
@@ -159,6 +159,7 @@
     <div class="body">
       <div class="note"><b>In gewone taal:</b> werkt de live-kaart, gaan snelheids- en geofence-regels af, komen meldingen binnen en lopen de geplande taken (deadlines, locatiecontrole, opruiming) goed?</div>
       <ul class="checks">
+        <li><span class="dot ok"></span><div><b>Nieuw:</b> meldingen-inbox 2.0 (feature 4.12) — 39 checks <span class="tag">test:notifications</span><span class="what">Filteren op ernst/voertuig/zoekterm, bulk "gelezen" en "archiveren", archief met zoekopdracht, en per-gebruiker voorkeuren (minimale ernst + stil-uren voor info). Ook nieuw: identieke meldingen binnen 10 min komen op één rij met een teller ("3×") in plaats van drie losse meldingen — getest via de echte regel-engine.</span></div></li>
         <li><span class="dot ok"></span><div>Live-kaart: markers, geofences, dashboard-KPI's <span class="tag">test:map</span><span class="what">De kaart laadt, geofence-polygonen tekenen, het dashboard toont cijfers — zonder fouten in de browser.</span></div></li>
         <li><span class="dot ok"></span><div>Regels-engine: actieve periodes, vensters, dagen — alle checks <span class="tag">test:rules</span><span class="what">Een regel "alleen ma-vr 08:00-18:00" gaat alleen daarbuiten af, niet in het weekend.</span></div></li>
         <li><span class="dot ok"></span><div>Locatievalidatie-taken: auto moet om 08:00 op locatie zijn — 10 checks <span class="tag">test:task-validation</span><span class="what">De taak-controle merkt het op als een auto niet op de afgesproken plek staat, en meldt maar één keer.</span></div></li>
