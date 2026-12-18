@@ -24,6 +24,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/app/locations", label: "Locaties", icon: "📌" },
   { href: "/app/tasks", label: "Taken", icon: "✅" },
   { href: "/app/alerts", label: "Alerts", icon: "⚠️" },
+  { href: "/app/notifications", label: "Meldingen", icon: "🔔" },
   { href: "/app/reports", label: "Rapportages", icon: "📊" },
 ];
 
@@ -83,7 +84,8 @@ function NavFooterLinks({
 type Notif = {
   id: string;
   title?: string | null;
-  message?: string | null;
+  body?: string | null;
+  dedupeCount?: number;
   isRead: boolean;
   createdAt: string;
 };
@@ -252,8 +254,15 @@ function NotificationBell() {
                     n.isRead ? "text-slate-400" : "bg-blue-50/50 text-slate-700"
                   }`}
                 >
-                  <p className="font-medium">{n.title ?? n.message ?? "Melding"}</p>
-                  {n.title && n.message && <p className="text-slate-400">{n.message}</p>}
+                  <p className="font-medium">
+                    {n.title ?? n.body ?? "Melding"}
+                    {(n.dedupeCount ?? 1) > 1 && (
+                      <span className="ml-1 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
+                        {n.dedupeCount}×
+                      </span>
+                    )}
+                  </p>
+                  {n.title && n.body && <p className="text-slate-400">{n.body}</p>}
                   <p className="mt-0.5 text-[10px] text-slate-400">
                     {new Date(n.createdAt).toLocaleString("nl-NL", {
                       day: "2-digit",
@@ -267,10 +276,10 @@ function NotificationBell() {
             )}
           </ul>
           <a
-            href="/app/alerts"
+            href="/app/notifications"
             className="block border-t border-slate-100 px-3 py-2 text-center text-xs text-blue-600 hover:underline"
           >
-            Naar alerts
+            Naar meldingen-inbox
           </a>
         </div>
       )}
