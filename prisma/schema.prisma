@@ -150,6 +150,7 @@ model User {
   auditLogs     AuditLog[]
   notifications Notification[]
   notificationPreference NotificationPreference?
+  reportSchedules ReportSchedule[]
   personsDeleted Person[]    @relation("PersonDeletedBy")
   uploadedDocuments Document[] @relation("DocumentUploadedBy")
   savedHistoryViews SavedHistoryView[]
@@ -802,7 +803,6 @@ model MaintenanceSchedule {
 }
 
 // ─── Meldcentrale (feature 4.6) ─────────────────────────
-
 /// Één verzending via één kanaal (email/webhook) — de dispatch-job verwerkt
 /// pending-rijen met backoff tot ze verzonden zijn of definitief falen.
 model NotificationChannelDelivery {
@@ -831,6 +831,38 @@ model NotificationChannelDelivery {
   @@index([status, nextAttemptAt])
   @@index([dedupeKey, createdAt])
   @@map("notification_channel_deliveries")
+}
+
+// ─── Rapportplanning (feature 4.10) ──────────────────────
+
+/// Gepland rapport: periodiek CSV genereren (venster van `periodDays`),
+/// opslaan als document en versturen naar `recipients`. Idempotent per
+/// lokale dag via lastRunAt.
+model ReportSchedule {
+  id       String  @id @default(uuid()) @db.Uuid
+  /// Vrij label (leeg = de titel van het rapporttype)
+  name     String?
+  /// Rapporttype: events | activity | availability | distances | tasks
+  type     String
+  /// Weekdagen 0 (zo) – 6 (za) in de org-timezone
+  weekdays Int[]    @map("weekdays")
+  /// Vast tijdstip "HH:mm"
+  time     String
+  /// E-mailadressen (leeg = alleen opslaan, niet versturen)
+  recipients String[]
+  /// Rapportperiode in dagen: venster van (nu − periodDays) t/m nu
+  periodDays Int    @default(7) @map("period_days")
+  enabled  Boolean @default(true)
+  createdBy String  @map("created_by") @db.Uuid
+  /// Laatste uitvoering — max één keer per lokale dag (idempotentie)
+  lastRunAt DateTime? @map("last_run_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  creator User @relation(fields: [createdBy], references: [id], onDelete: Cascade)
+
+  @@index([enabled, lastRunAt])
+  @@map("report_schedules")
 }
 
 // ─── Notifications ──────────────────────────────────────
