@@ -28,6 +28,7 @@
     "test:trackers": "tsx scripts/test-trackers.mts",
     "test:trackers-ui": "tsx scripts/test-trackers-ui.mts",
     "test:flows": "node scripts/test-flows.mjs",
+    "test:notifications": "tsx scripts/test-notifications.mts",
     "test:authz": "node scripts/test-authz.mjs",
     "test:selection": "node scripts/test-selection.mjs",
     "test:uploads": "node scripts/test-uploads.mjs",
