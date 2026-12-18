@@ -3,6 +3,7 @@
 // Voertuig-detailpagina — light theme, mockup-stijl
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { apiRequest, jsonRequest } from "@/lib/http";
 import dynamic from "next/dynamic";
 import { DocumentList, FileUploader, useDocuments } from "@/components/upload";
 
@@ -86,13 +87,16 @@ export default function VehicleDetailPage() {
   const [deviceBusy, setDeviceBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    // D12: gedeelde apiRequests i.p.v. ruwe fetch + json per rij.
     const [vRes, pRes, dRes] = await Promise.all([
-      fetch(`/api/vehicles/${id}`),
-      fetch("/api/persons"),
-      fetch("/api/devices"),
+      apiRequest<VehicleDetail>(`/api/vehicles/${id}`),
+      apiRequest<{ persons: { id: string; name: string }[] }>("/api/persons"),
+      apiRequest<{
+        devices: { id: string; imei: string; label: string | null; status: string; vehicleId: string | null }[];
+      }>("/api/devices"),
     ]);
     if (vRes.ok) {
-      const d = await vRes.json();
+      const d = vRes.data;
       setVehicle(d);
       setForm({
         displayName: d.displayName, licensePlate: d.licensePlate,
@@ -106,14 +110,14 @@ export default function VehicleDetailPage() {
       router.push("/app/vehicles");
     }
     if (pRes.ok) {
-      const d = await pRes.json();
-      setPersons(d.persons.map((p: { id: string; name: string }) => ({ id: p.id, name: p.name })));
+      setPersons(pRes.data.persons.map((p) => ({ id: p.id, name: p.name })));
     }
     if (dRes.ok) {
-      const d = await dRes.json();
-      setAllDevices(d.devices.map((x: { id: string; imei: string; label: string | null; status: string; vehicleId: string | null }) => ({
-        id: x.id, imei: x.imei, label: x.label, status: x.status, vehicleId: x.vehicleId,
-      })));
+      setAllDevices(
+        dRes.data.devices.map((x) => ({
+          id: x.id, imei: x.imei, label: x.label, status: x.status, vehicleId: x.vehicleId,
+        }))
+      );
     }
   }, [id, router]);
 
@@ -124,14 +128,14 @@ export default function VehicleDetailPage() {
     let active = true;
     const sourceName = vehicle?.name;
     if (!sourceName) return;
-    fetch(`/api/ingest/sources/${encodeURIComponent(sourceName)}?limit=200`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { trail?: { latitude: number; longitude: number }[] } | null) => {
-        if (active && d?.trail) {
-          setTrail(d.trail.map((p) => [p.latitude, p.longitude] as [number, number]));
-        }
-      })
-      .catch(() => {});
+    // D12: apiRequest vangt netfouten zelf (geen losse .catch nodig).
+    void apiRequest<{ trail?: { latitude: number; longitude: number }[] }>(
+      `/api/ingest/sources/${encodeURIComponent(sourceName)}?limit=200`
+    ).then((r) => {
+      if (active && r.ok && r.data.trail) {
+        setTrail(r.data.trail.map((p) => [p.latitude, p.longitude] as [number, number]));
+      }
+    });
     return () => {
       active = false;
     };
@@ -139,41 +143,31 @@ export default function VehicleDetailPage() {
 
   async function save() {
     setError(null);
-    try {
-      const res = await fetch(`/api/vehicles/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
-      });
-      if (!res.ok) {
-        const d = await res.json().catch(() => null);
-        setError(d?.error ?? `Fout ${res.status}`);
-        return;
-      }
-      setEditing(false);
-      void load();
-    } catch { setError("Netwerkfout"); }
+    // D12: apiRequest + jsonRequest i.p.v. ruwe fetch.
+    const r = await apiRequest(`/api/vehicles/${id}`, jsonRequest("PATCH", form));
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    setEditing(false);
+    void load();
   }
 
   async function remove() {
     if (!confirm("Voertuig naar de prullenbak verplaatsen? GPS-geschiedenis blijft bewaard en je kunt herstellen.")) return;
-    await fetch(`/api/vehicles/${id}`, { method: "DELETE" });
+    await apiRequest(`/api/vehicles/${id}`, { method: "DELETE" });
     router.push("/app/vehicles");
   }
 
   async function linkPerson() {
     if (!linkPersonId) return;
-    await fetch("/api/vehicle-persons", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ vehicleId: id, personId: linkPersonId }),
-    });
+    await apiRequest("/api/vehicle-persons", jsonRequest("POST", { vehicleId: id, personId: linkPersonId }));
     setLinkPersonId("");
     void load();
   }
 
   async function unlinkPerson(personId: string) {
-    await fetch(`/api/vehicle-persons?vehicleId=${id}&personId=${personId}`, { method: "DELETE" });
+    await apiRequest(`/api/vehicle-persons?vehicleId=${id}&personId=${personId}`, { method: "DELETE" });
     void load();
   }
 
@@ -181,11 +175,10 @@ export default function VehicleDetailPage() {
     if (!linkDeviceId) return;
     setDeviceBusy(linkDeviceId);
     try {
-      await fetch(`/api/devices/${linkDeviceId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "assign", vehicleId: id }),
-      });
+      await apiRequest(
+        `/api/devices/${linkDeviceId}`,
+        jsonRequest("PATCH", { action: "assign", vehicleId: id })
+      );
       setLinkDeviceId("");
       void load();
     } finally {
@@ -196,11 +189,10 @@ export default function VehicleDetailPage() {
   async function unlinkDevice(deviceId: string) {
     setDeviceBusy(deviceId);
     try {
-      await fetch(`/api/devices/${deviceId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "assign", vehicleId: null }),
-      });
+      await apiRequest(
+        `/api/devices/${deviceId}`,
+        jsonRequest("PATCH", { action: "assign", vehicleId: null })
+      );
       void load();
     } finally {
       setDeviceBusy(null);
