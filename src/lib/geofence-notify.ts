@@ -9,24 +9,9 @@
 // Wordt fire-and-forget aangeroepen vanuit de ingest-paden.
 import { prisma } from "@/lib/db";
 import { cached } from "@/lib/ttl-cache";
+import { type GeoPoint, pointInPolygon } from "@/lib/geo";
 
-export type GeoPoint = { latitude: number; longitude: number };
-
-/** Ray-casting point-in-polygon op [[lat,lon],...]-polygons. */
-export function pointInPolygon(point: GeoPoint, polygon: GeoPoint[]): boolean {
-  let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const yi = polygon[i].latitude;
-    const xi = polygon[i].longitude;
-    const yj = polygon[j].latitude;
-    const xj = polygon[j].longitude;
-    const intersect =
-      yi > point.latitude !== yj > point.latitude &&
-      point.longitude < ((xj - xi) * (point.latitude - yi)) / (yj - yi) + xi;
-    if (intersect) inside = !inside;
-  }
-  return inside;
-}
+export type { GeoPoint };
 
 function parsePolygon(coordinates: string): GeoPoint[] | null {
   try {

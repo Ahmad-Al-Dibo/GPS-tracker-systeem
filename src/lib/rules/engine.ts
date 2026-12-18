@@ -2,6 +2,7 @@
 // Ondersteunt: snelheid, coördinaten, tijdstip, laatst-gezien, geofence
 import { prisma } from "@/lib/db";
 import { cached } from "@/lib/ttl-cache";
+import { pointInPolygon as geoPointInPolygon, tuplesToPoints } from "@/lib/geo";
 import type {
   Rule,
   RuleCondition,
@@ -102,21 +103,15 @@ export function matchesSchedule(rule: Rule, date: Date, timezone: string): boole
   return currentTime < (to ?? "24:00");
 }
 
-/** Controleert of een punt binnen een geofence-polygon valt (ray casting). */
+/** Controleert of een punt binnen een geofence-polygon valt (ray casting).
+ * D3-delegatie: de eigen implementatie staat nu in src/lib/geo.ts; deze
+ * wrapper behoudt de tuple-signatuur die deze module exporteert. */
 export function pointInPolygon(
   lat: number,
   lon: number,
   polygon: [number, number][]
 ): boolean {
-  let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const [yi, xi] = polygon[i];
-    const [yj, xj] = polygon[j];
-    const intersect =
-      yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
-    if (intersect) inside = !inside;
-  }
-  return inside;
+  return geoPointInPolygon({ latitude: lat, longitude: lon }, tuplesToPoints(polygon));
 }
 
 /** Evalueert één conditie tegen een snapshot. */
