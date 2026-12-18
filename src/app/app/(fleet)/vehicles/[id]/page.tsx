@@ -92,6 +92,33 @@ export default function VehicleDetailPage() {
   const [linkDeviceId, setLinkDeviceId] = useState("");
   const [deviceBusy, setDeviceBusy] = useState<string | null>(null);
 
+  // Onderhouds-regels (feature 4.2).
+  type MaintRow = {
+    id: string;
+    type: string;
+    intervalKm: number | null;
+    intervalDays: number | null;
+    nextDueKm: number | null;
+    nextDueAt: string | null;
+    lastDoneAt: string | null;
+    enabled: boolean;
+    state: "ok" | "soon" | "overdue";
+    remainingKm: number | null;
+    remainingDays: number | null;
+  };
+  const [maint, setMaint] = useState<MaintRow[]>([]);
+  const [maintForm, setMaintForm] = useState({ type: "", intervalKm: "", intervalDays: "" });
+  const [maintBusy, setMaintBusy] = useState(false);
+
+  const loadMaintenance = useCallback(async () => {
+    const r = await apiRequest<{ schedules: MaintRow[] }>(`/api/vehicles/${id}/maintenance`);
+    if (r.ok) setMaint(r.data.schedules);
+  }, [id]);
+
+  useEffect(() => {
+    void loadMaintenance();
+  }, [loadMaintenance]);
+
   const load = useCallback(async () => {
     // D12: gedeelde apiRequests i.p.v. ruwe fetch + json per rij.
     const [vRes, pRes, dRes] = await Promise.all([
@@ -182,6 +209,62 @@ export default function VehicleDetailPage() {
           }
         : v
     );
+  }
+
+  /** Onderhoudsregel toevoegen (feature 4.2). */
+  async function addMaintenance() {
+    if (!maintForm.type.trim()) {
+      setError("Onderhoudstype is verplicht");
+      return;
+    }
+    const intervalKm = maintForm.intervalKm ? Number(maintForm.intervalKm) : null;
+    const intervalDays = maintForm.intervalDays ? Number(maintForm.intervalDays) : null;
+    if (!intervalKm && !intervalDays) {
+      setError("Vul een interval in (km en/of dagen)");
+      return;
+    }
+    setMaintBusy(true);
+    const r = await apiRequest(
+      `/api/vehicles/${id}/maintenance`,
+      jsonRequest("POST", { type: maintForm.type.trim(), intervalKm, intervalDays })
+    );
+    setMaintBusy(false);
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    setError(null);
+    setMaintForm({ type: "", intervalKm: "", intervalDays: "" });
+    void loadMaintenance();
+  }
+
+  /** Beurt registreren: volgende vervaldatum vanaf nu/km-stand. */
+  async function doneMaintenance(mid: string) {
+    setMaintBusy(true);
+    const r = await apiRequest(
+      `/api/vehicles/${id}/maintenance/${mid}`,
+      jsonRequest("PATCH", { done: true })
+    );
+    setMaintBusy(false);
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    setError(null);
+    void loadMaintenance();
+  }
+
+  async function removeMaintenance(mid: string) {
+    if (!confirm("Onderhoudsregel verwijderen?")) return;
+    const r = await apiRequest(`/api/vehicles/${id}/maintenance/${mid}`, {
+      method: "DELETE",
+    });
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    setError(null);
+    void loadMaintenance();
   }
 
   async function remove() {
@@ -547,6 +630,124 @@ export default function VehicleDetailPage() {
           ) : (
             <p className="text-sm text-slate-400">Geen taken voor dit voertuig.</p>
           )}
+        </div>
+
+        {/* Onderhoud (feature 4.2) */}
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="mb-3 font-semibold text-slate-900">Onderhoud</h2>
+          {maint.length > 0 ? (
+            <ul className="space-y-2">
+              {maint.map((m) => (
+                <li
+                  key={m.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-800">{m.type}</p>
+                    <p className="text-xs text-slate-400">
+                      {m.intervalKm != null && `elke ${Math.round(m.intervalKm)} km`}
+                      {m.intervalKm != null && m.intervalDays != null && " · "}
+                      {m.intervalDays != null && `elke ${m.intervalDays} dagen`}
+                      {m.nextDueKm != null && ` · volgende op ${Math.round(m.nextDueKm)} km`}
+                      {m.nextDueAt != null &&
+                        ` · ${new Date(m.nextDueAt).toLocaleDateString("nl-NL")}`}
+                      {m.state === "soon" && m.remainingKm != null &&
+                        ` · nog ${m.remainingKm} km`}
+                      {m.state === "soon" && m.remainingDays != null &&
+                        m.remainingKm == null &&
+                        ` · nog ${m.remainingDays} dagen`}
+                      {m.lastDoneAt != null &&
+                        ` · laatst gedaan ${new Date(m.lastDoneAt).toLocaleDateString("nl-NL")}`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                        m.state === "overdue"
+                          ? "bg-red-100 text-red-700"
+                          : m.state === "soon"
+                            ? "bg-amber-100 text-amber-700"
+                            : "bg-emerald-100 text-emerald-700"
+                      }`}
+                    >
+                      {m.state === "overdue"
+                        ? "Vervallen"
+                        : m.state === "soon"
+                          ? "Nadert"
+                          : "Op tijd"}
+                    </span>
+                    <button
+                      onClick={() => void doneMaintenance(m.id)}
+                      disabled={maintBusy}
+                      title="Beurt uitgevoerd"
+                      className="rounded-md border border-slate-200 px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      Gedaan
+                    </button>
+                    <button
+                      onClick={() => void removeMaintenance(m.id)}
+                      title="Regel verwijderen"
+                      className="rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-500 hover:bg-slate-50"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mb-3 text-sm text-slate-400">
+              Nog geen onderhoudsregels — voeg er één toe (bijv. &quot;Olie vissen —
+              elke 15.000 km&quot;).
+            </p>
+          )}
+
+          {/* Nieuwe regel */}
+          <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
+            <label className="text-xs">
+              <span className="mb-1 block text-slate-500">Type</span>
+              <input
+                value={maintForm.type}
+                onChange={(e) => setMaintForm({ ...maintForm, type: e.target.value })}
+                placeholder="bijv. Olie vissen"
+                className="w-40 rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+              />
+            </label>
+            <label className="text-xs">
+              <span className="mb-1 block text-slate-500">Elke … km</span>
+              <input
+                type="number"
+                min={1}
+                value={maintForm.intervalKm}
+                onChange={(e) => setMaintForm({ ...maintForm, intervalKm: e.target.value })}
+                placeholder="15000"
+                className="w-28 rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+              />
+            </label>
+            <label className="text-xs">
+              <span className="mb-1 block text-slate-500">Elke … dagen</span>
+              <input
+                type="number"
+                min={1}
+                value={maintForm.intervalDays}
+                onChange={(e) => setMaintForm({ ...maintForm, intervalDays: e.target.value })}
+                placeholder="365"
+                className="w-28 rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+              />
+            </label>
+            <button
+              onClick={() => void addMaintenance()}
+              disabled={maintBusy}
+              className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+            >
+              + Regels
+            </button>
+          </div>
+          <p className="mt-2 text-xs text-slate-400">
+            De dagelijkse onderhoudsjob maakt bij &quot;nadert&quot; of
+            &quot;vervallen&quot; automatisch een taak en melding — een keer per
+            regel, tot je &quot;Gedaan&quot; drukt.
+          </p>
         </div>
 
         {/* Gekoppelde hardware-apparaten (US-12) */}
