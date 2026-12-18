@@ -86,6 +86,15 @@ enum RuleLogic {
 
 enum NotificationChannel {
   in_app
+  email
+  webhook
+}
+
+/// Status van een kanaal-verzending (dispatch-layer, feature 4.6)
+enum DeliveryStatus {
+  pending
+  sent
+  failed
 }
 
 enum JobRunStatus {
@@ -577,6 +586,9 @@ model Rule {
 
   /// Notificatie
   notifyInApp Boolean @default(true) @map("notify_in_app")
+  /// Kanalen voor meldingen bij overtredingen (feature 4.6); in_app = standaard.
+  /// Bijv. ["in_app","email"] of ["in_app","webhook"].
+  notifyChannels String[] @default(["in_app"]) @map("notify_channels")
   /// Eigen meldingstekst (leeg = standaardbericht); placeholder {vehicle}
   notificationMessage String? @map("notification_message")
 
@@ -789,6 +801,38 @@ model MaintenanceSchedule {
   @@map("maintenance_schedules")
 }
 
+// ─── Meldcentrale (feature 4.6) ─────────────────────────
+
+/// Één verzending via één kanaal (email/webhook) — de dispatch-job verwerkt
+/// pending-rijen met backoff tot ze verzonden zijn of definitief falen.
+model NotificationChannelDelivery {
+  id        String            @id @default(uuid()) @db.Uuid
+  channel   NotificationChannel
+  /// Doel: e-mailadres (email) of webhook-URL (webhook) — inspectie/audit.
+  target    String
+  title     String
+  body      String?
+  severity  Severity          @default(info)
+  /// Extra velden voor de webhook-payload (JSON-string, bv. voertuignaam).
+  meta      Json?
+  /// Koppeling met het oorspronkelijke event (escalatie-idempotentie).
+  eventId   String?           @map("event_id") @db.Uuid
+  /// Dedupe-sleutel: identieke melding binnen het venster → één verzending.
+  dedupeKey String?           @map("dedupe_key")
+  status    DeliveryStatus    @default(pending)
+  attempts  Int               @default(0)
+  lastError String?           @map("last_error")
+  sentAt    DateTime?         @map("sent_at")
+  /// Vroegst volgende poging (backoff door de dispatch-job).
+  nextAttemptAt DateTime     @default(now()) @map("next_attempt_at")
+  createdAt DateTime          @default(now()) @map("created_at")
+  updatedAt DateTime          @updatedAt @map("updated_at")
+
+  @@index([status, nextAttemptAt])
+  @@index([dedupeKey, createdAt])
+  @@map("notification_channel_deliveries")
+}
+
 // ─── Notifications ──────────────────────────────────────
 
 model Notification {
@@ -857,6 +901,15 @@ model Settings {
   /// Download-URL van de mobiele tracker-app (leeg = niet gepubliceerd;
   /// de website toont dan GEEN fake downloadlink).
   appDownloadUrl     String? @map("app_download_url")
+
+  // ── Meldcentrale (feature 4.6) ──
+  /// Webhook-URL voor escalaties/kanaal "webhook" (leeg = uit).
+  webhookUrl         String? @map("webhook_url")
+  /// HMAC-secret voor webhook-signatures (niet leesbaar via GET).
+  webhookSecret      String? @map("webhook_secret")
+  /// Escalatie: critical-events die na X minuten nog niet erkend zijn →
+  /// webhook naar het meldsysteem. 0 = uit.
+  escalationMinutes  Int     @default(15) @map("escalation_minutes")
 
   updatedAt DateTime @updatedAt @map("updated_at")
 
