@@ -5,6 +5,7 @@ import { requireAuth, requireAdmin } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { deviceConnectionState, sourceTrackingState, liveSpeedKmh, lastKnownSpeedKmh, connectionStateLabel } from "@/lib/tracking-state";
 import { vehicleBaseSchema } from "@/lib/validation";
+import { softDeleteEntity } from "@/lib/soft-delete";
 import { z } from "zod";
 
 // D11: PATCH-variant = base.partial() — dezelfde velddefinitie als POST;
@@ -220,23 +221,25 @@ export async function DELETE(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Geen toegang tot dit voertuig" }, { status: 403 });
   }
 
-  if (existing.deletedAt) {
-    return NextResponse.json({ error: "Staat al in de prullenbak" }, { status: 409 });
-  }
-
   // Enkel zichtbaarheid verbergen: isActive (tracker-actief) en toegangsrechten
   // blijven ongewijzigd; herstel zet dus niets automatisch terug/actief.
-  await prisma.ingestSource.update({
-    where: { id },
-    data: { deletedAt: new Date(), deletedBy: auth.user.id },
+  // D5: gedeelde semantiek (409 + audit + response) in lib/soft-delete.
+  return softDeleteEntity({
+    existing,
+    apply: () =>
+      prisma.ingestSource.update({
+        where: { id },
+        data: { deletedAt: new Date(), deletedBy: auth.user.id },
+      }),
+    actorId: auth.user.id,
+    auditAction: "vehicle.delete",
+    targetType: "vehicle",
+    targetId: id,
+    auditDetail: {
+      name: existing.name,
+      gpsPoints: existing._count.points,
+      events: existing._count.events,
+      links: existing._count.persons,
+    },
   });
-
-  await logAudit(auth.user.id, "vehicle.delete", "vehicle", id, {
-    name: existing.name,
-    gpsPoints: existing._count.points,
-    events: existing._count.events,
-    links: existing._count.persons,
-  });
-
-  return NextResponse.json({ ok: true, softDeleted: true });
 }

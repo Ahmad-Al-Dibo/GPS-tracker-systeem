@@ -6,6 +6,7 @@ import { logAudit } from "@/lib/audit";
 import { validateLocationWindow } from "@/lib/locations/window";
 import { serializeLocation } from "@/lib/locations/serialize";
 import { locationBaseSchema } from "@/lib/validation";
+import { softDeleteEntity } from "@/lib/soft-delete";
 
 // D11: PATCH-variant = base.partial() — dezelfde velddefinitie als POST.
 const locationUpdateSchema = locationBaseSchema.partial();
@@ -79,26 +80,28 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     where: { id },
     include: { _count: { select: { routePoints: true } } },
   });
-  if (!existing || existing.deletedAt) {
-    return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
-  }
   // Tenancy (B10): alleen eigenaar of admin mag verwijderen.
-  if (auth.user.role !== "admin" && existing.createdById !== auth.user.id) {
+  if (
+    existing &&
+    auth.user.role !== "admin" &&
+    existing.createdById !== auth.user.id
+  ) {
     return NextResponse.json({ error: "Geen toegang tot deze locatie" }, { status: 403 });
   }
 
   // Soft delete; route-punten behouden hun snapshot (SetNull op locationId
   // gebeurt pas bij definitieve verwijdering — hier blijft referentie staan).
-  await prisma.managedLocation.update({
-    where: { id },
-    data: { deletedAt: new Date() },
+  // D5: gedeelde semantiek (404/409 + audit + response) in lib/soft-delete.
+  return softDeleteEntity({
+    existing,
+    apply: () => prisma.managedLocation.update({ where: { id }, data: { deletedAt: new Date() } }),
+    actorId: auth.user.id,
+    auditAction: "location.deleted",
+    targetType: "location",
+    targetId: id,
+    auditDetail: { name: existing?.name, routePoints: existing?._count.routePoints },
+    extra: { routePoints: existing?._count.routePoints ?? 0 },
   });
-  await logAudit(auth.user.id, "location.deleted", "location", id, {
-    name: existing.name,
-    routePoints: existing._count.routePoints,
-  });
-
-  return NextResponse.json({ ok: true, softDeleted: true, routePoints: existing._count.routePoints });
 }
 
 /** POST /api/locations/[id]/restore — herstel (apart route-bestand zie restore/). */

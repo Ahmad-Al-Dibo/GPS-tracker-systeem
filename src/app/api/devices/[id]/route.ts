@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth, jsonError } from "@/lib/api-helpers";
 import { assignDevice } from "@/lib/device-assign";
+import { softDeleteEntity } from "@/lib/soft-delete";
 import type { GpsDevice } from "@prisma/client";
 import { z } from "zod";
 
@@ -140,11 +141,19 @@ export async function DELETE(
     return jsonError("Geen toegang tot dit apparaat", 403);
   }
 
-  // Soft delete + intrekken
-  await prisma.gpsDevice.update({
-    where: { id },
-    data: { deletedAt: new Date(), status: "revoked", revokedAt: new Date() },
+  // Soft delete + intrekken — D5: gedeelde semantiek in lib/soft-delete
+  // (voegt consistent {ok, softDeleted} + audit toe; voorheen alleen {ok}).
+  return softDeleteEntity({
+    existing: device,
+    apply: () =>
+      prisma.gpsDevice.update({
+        where: { id },
+        data: { deletedAt: new Date(), status: "revoked", revokedAt: new Date() },
+      }),
+    actorId: auth.user.id,
+    auditAction: "device.delete",
+    targetType: "device",
+    targetId: id,
+    auditDetail: { imei: device.imei, label: device.label },
   });
-
-  return NextResponse.json({ ok: true });
 }

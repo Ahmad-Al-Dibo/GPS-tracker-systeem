@@ -2,7 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
-import { logAudit } from "@/lib/audit";
+import { softDeleteEntity } from "@/lib/soft-delete";
 import { updateSourceSchema } from "@/lib/validation";
 
 type Params = { params: Promise<{ name: string }> };
@@ -55,18 +55,21 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Geen toegang" }, { status: 403 });
   }
 
-  if (source.deletedAt) {
-    return NextResponse.json({ error: "Staat al in de prullenbak" }, { status: 409 });
-  }
-
-  // Soft delete: record blijft in DB (prullenbak), GPS-geschiedenis behouden
-  await prisma.ingestSource.update({
-    where: { id: source.id },
-    data: { deletedAt: new Date(), deletedBy: auth.user.id },
+  // Soft delete: record blijft in DB (prullenbak), GPS-geschiedenis behouden.
+  // D5: gedeelde semantiek (409 + audit + response) in lib/soft-delete.
+  return softDeleteEntity({
+    existing: source,
+    apply: () =>
+      prisma.ingestSource.update({
+        where: { id: source.id },
+        data: { deletedAt: new Date(), deletedBy: auth.user.id },
+      }),
+    actorId: auth.user.id,
+    auditAction: "vehicle.delete",
+    targetType: "vehicle",
+    targetId: source.id,
+    auditDetail: { name: source.name, via: "ingest-sources" },
   });
-  await logAudit(auth.user.id, "vehicle.delete", "vehicle", source.id, { name: source.name, via: "ingest-sources" });
-
-  return NextResponse.json({ ok: true, softDeleted: true });
 }
 
 // GET trail

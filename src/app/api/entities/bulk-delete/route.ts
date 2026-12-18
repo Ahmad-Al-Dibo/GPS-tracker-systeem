@@ -34,6 +34,10 @@ export async function POST(req: NextRequest) {
     if (items.some((item) => item.recordType)) {
       return NextResponse.json({ error: "Ongeldige voertuigselectie" }, { status: 400 });
     }
+    // D5-noot: deze bulk-variant is bewust transactioneel (findMany +
+    // updateMany in één $transaction met all-or-nothing) en past daardoor
+    // niet in de enkelvoudige softDeleteEntity-helper uit lib/soft-delete —
+    // de semantiek (deletedAt/deletedBy + audit per record) is wel gelijk.
     const result = await prisma.$transaction(async (tx) => {
       const records = await tx.ingestSource.findMany({
         where: { id: { in: ids }, deletedAt: null, ...ownerFilter },
