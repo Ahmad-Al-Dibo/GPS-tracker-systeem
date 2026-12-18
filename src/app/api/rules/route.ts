@@ -58,6 +58,11 @@ const ruleCreateSchema = z.object({
   postEventPoints: z.number().int().min(0).max(50).default(5),
   retentionDays: z.number().int().min(1).max(365).default(30),
   notifyInApp: z.boolean().default(true),
+  notifyChannels: z
+    .array(z.enum(["in_app", "email", "webhook"]))
+    .min(1)
+    .max(3)
+    .default(["in_app"]),
   notificationMessage: z.string().trim().max(300).nullable().optional(),
   createEvent: z.boolean().default(true),
   createTask: z.boolean().default(false),

@@ -19,6 +19,10 @@ const settingsUpdateSchema = z
     notifyInApp: z.boolean(),
     orgName: z.string().trim().min(1).max(120),
     appDownloadUrl: z.string().max(500).nullable(),
+    // Meldcentrale (feature 4.6)
+    webhookUrl: z.string().max(500).nullable(),
+    webhookSecret: z.string().max(200).nullable(),
+    escalationMinutes: z.number().int().min(0).max(1440),
   })
   .partial()
   .refine((d) => Object.keys(d).length > 0, { message: "Geen wijzigingen opgegeven" });
@@ -37,6 +41,9 @@ export async function GET() {
 
   return NextResponse.json({
     ...settings,
+    // Secret nooit le teruggeven — alleen melden of er een staat.
+    webhookSecret: undefined,
+    webhookSecretSet: settings.webhookSecret != null && settings.webhookSecret !== "",
     updatedAt: settings.updatedAt.toISOString(),
   });
 }
@@ -96,6 +103,40 @@ export async function PATCH(req: NextRequest) {
     }
   }
 
+  // Webhook-URL (4.6): https verplicht, behalve voor localhost (tests/dev).
+  if ("webhookUrl" in data) {
+    const url = data.webhookUrl;
+    if (url !== null && url !== "") {
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(String(url));
+      } catch {
+        return NextResponse.json({ error: "Ongeldige webhook-URL" }, { status: 400 });
+      }
+      const isLocal = ["localhost", "127.0.0.1", "::1"].includes(parsedUrl.hostname);
+      if (parsedUrl.protocol !== "https:" && !isLocal) {
+        return NextResponse.json(
+          { error: "Webhook-URL moet https zijn (localhost mag http zijn)" },
+          { status: 400 }
+        );
+      }
+      data.webhookUrl = parsedUrl.toString();
+    } else {
+      data.webhookUrl = null;
+    }
+  }
+  // Escalatie-minuten: nul = uit.
+  if ("escalationMinutes" in data) {
+    const n = Number(data.escalationMinutes);
+    if (!Number.isFinite(n) || n < 0 || n > 1440) {
+      return NextResponse.json(
+        { error: "escalationMinutes moet tussen 0 en 1440 zijn" },
+        { status: 400 }
+      );
+    }
+    data.escalationMinutes = Math.round(n);
+  }
+
   const updated = await prisma.settings.update({
     where: { id: settings.id },
     data,
@@ -105,6 +146,8 @@ export async function PATCH(req: NextRequest) {
 
   return NextResponse.json({
     ...updated,
+    webhookSecret: undefined,
+    webhookSecretSet: updated.webhookSecret != null && updated.webhookSecret !== "",
     updatedAt: updated.updatedAt.toISOString(),
   });
 }

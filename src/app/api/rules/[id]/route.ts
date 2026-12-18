@@ -30,6 +30,11 @@ const ruleUpdateSchema = z
     postEventPoints: z.number().int().min(0).max(50).optional(),
     retentionDays: z.number().int().min(1).max(365).optional(),
     notifyInApp: z.boolean().optional(),
+    notifyChannels: z
+      .array(z.enum(["in_app", "email", "webhook"]))
+      .min(1)
+      .max(3)
+      .optional(),
     notificationMessage: z.string().max(300).nullable().optional(),
     createEvent: z.boolean().optional(),
     createTask: z.boolean().optional(),
