@@ -19,6 +19,8 @@ export const ALLOWED_MIME_TYPES: Record<string, { ext: string; kind: "photo" | "
   "image/png": { ext: ".png", kind: "photo" },
   "image/webp": { ext: ".webp", kind: "photo" },
   "application/pdf": { ext: ".pdf", kind: "document" },
+  // Rapport-CSV's die de plannings-job zelf wegschrijft (feature 4.10).
+  "text/csv": { ext: ".csv", kind: "document" },
 };
 
 export function isAllowedMime(mime: string): boolean {
