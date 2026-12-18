@@ -196,7 +196,7 @@ export async function addPostEventPoints(
 async function createNotifications(
   eventId: string,
   source: IngestSource,
-  rule: { name: string; severity: string; notificationMessage?: string | null },
+  rule: { id: string; name: string; severity: string; notificationMessage?: string | null },
   measuredValue?: number,
   threshold?: number
 ) {
@@ -211,6 +211,7 @@ async function createNotifications(
     },
     select: { id: true },
   });
+  if (recipients.length === 0) return;
 
   const valueStr =
     measuredValue != null ? ` (${Math.round(measuredValue)}${threshold != null ? ` > ${Math.round(threshold)}` : ""})` : "";
@@ -221,16 +222,95 @@ async function createNotifications(
     ? rule.notificationMessage.replace(/\{vehicle\}/g, vehicleName)
     : `Voertuig ${vehicleName} heeft regel "${rule.name}" overtreden.`;
 
-  await prisma.notification.createMany({
-    data: recipients.map((r) => ({
-      userId: r.id,
-      title: `${rule.name}: ${vehicleName}${valueStr}`,
-      body,
-      severity: rule.severity as "info" | "warning" | "critical",
-      eventId,
-      channel: "in_app" as const,
-    })),
+  // ── Voorkeuren (feature 4.12) ────────────────────────────────
+  const prefs = await prisma.notificationPreference.findMany({
+    where: { userId: { in: recipients.map((r) => r.id) } },
   });
+  const prefByUser = new Map(prefs.map((p) => [p.userId, p]));
+
+  const sevRank: Record<string, number> = { info: 0, warning: 1, critical: 2 };
+  const ruleSeverity = rule.severity in sevRank ? rule.severity : "warning";
+
+  // Stil-uren (alleen voor info-meldingen) — uur in de org-timezone.
+  let quietHour: number | null = null;
+  if (ruleSeverity === "info" && prefs.some((p) => p.quietHoursStart != null)) {
+    const settings = await prisma.settings.findUnique({
+      where: { orgKey: "default" },
+      select: { timezone: true },
+    });
+    try {
+      quietHour = Number(
+        new Intl.DateTimeFormat("nl-NL", {
+          timeZone: settings?.timezone ?? "Europe/Amsterdam",
+          hour: "numeric",
+          hour12: false,
+        }).format(new Date())
+      );
+    } catch {
+      quietHour = null; // onbekende timezone → geen stil-uren
+    }
+  }
+  const inQuietHours = (start: number, end: number) =>
+    quietHour != null && (start === end ? false : start < end ? quietHour >= start && quietHour < end : quietHour >= start || quietHour < end);
+
+  const now = new Date();
+
+  // ── Dedupe (feature 4.12): identieke melding binnen 10 min → teller ──
+  const DEDUPE_WINDOW_MS = 10 * 60_000;
+  const dedupeKey = `rule:${rule.id}:vehicle:${source.id}`;
+
+  const base = {
+    body,
+    severity: ruleSeverity as "info" | "warning" | "critical",
+    eventId,
+    channel: "in_app" as const,
+  };
+  const title = `${rule.name}: ${vehicleName}${valueStr}`;
+
+  const wanted = recipients
+    .filter((r) => {
+      const pref = prefByUser.get(r.id);
+      if (!pref) return true; // geen voorkeuren → standaard gedrag
+      if ((sevRank[ruleSeverity] ?? 1) < (sevRank[pref.minSeverity] ?? 0)) return false;
+      if (
+        ruleSeverity === "info" &&
+        pref.quietHoursStart != null &&
+        pref.quietHoursEnd != null &&
+        inQuietHours(pref.quietHoursStart, pref.quietHoursEnd)
+      )
+        return false;
+      return true;
+    })
+    .map((r) => ({ userId: r.id, ...base, title }));
+
+  if (wanted.length === 0) return;
+
+  // Bestaande ongelezen melding met dezelfde sleutel in het venster?
+  const existing = await prisma.notification.findMany({
+    where: {
+      userId: { in: wanted.map((w) => w.userId) },
+      dedupeKey,
+      isRead: false,
+      archived: false,
+      createdAt: { gte: new Date(now.getTime() - DEDUPE_WINDOW_MS) },
+    },
+    select: { id: true, userId: true },
+  });
+  const existingByUser = new Map(existing.map((e) => [e.userId, e.id]));
+  const toCreate = wanted.filter((w) => !existingByUser.has(w.userId));
+
+  // Teller bijwerken voor bestaande; nieuwe rijen aanmaken.
+  if (existing.length > 0) {
+    await prisma.notification.updateMany({
+      where: { id: { in: existing.map((e) => e.id) } },
+      data: { dedupeCount: { increment: 1 }, lastSeenAt: now },
+    });
+  }
+  if (toCreate.length > 0) {
+    await prisma.notification.createMany({
+      data: toCreate.map((w) => ({ ...w, dedupeKey, dedupeCount: 1 })),
+    });
+  }
 }
 
 async function getFirstAdminId(): Promise<string | null> {
