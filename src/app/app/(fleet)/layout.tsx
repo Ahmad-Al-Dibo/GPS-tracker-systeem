@@ -4,6 +4,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useCallback, useRef } from "react";
+import { apiRequest, jsonRequest } from "@/lib/http";
 import ToastHost from "@/components/toast-stack";
 import ParallaxStarsBackground from "@/components/parallax-stars";
 import { Onboarding } from "@/components/onboarding";
@@ -142,29 +143,30 @@ function NotificationBell() {
   const seenIdsRef = useRef<Set<string> | null>(null);
 
   const refresh = useCallback(async () => {
-    try {
-      const res = await fetch("/api/notifications?limit=10", { cache: "no-store" });
-      if (res.ok) {
-        const d = (await res.json()) as { unreadCount: number; notifications: Notif[] };
-        setUnread(d.unreadCount);
-        const list = d.notifications ?? [];
-        setItems(list);
+    // D12: apiRequest — bij fout blijft de teller op de laatst bekende waarde
+    // (zelfde gedrag als de vorige stille try/catch).
+    const r = await apiRequest<{ unreadCount: number; notifications: Notif[] }>(
+      "/api/notifications?limit=10",
+      { cache: "no-store" }
+    );
+    if (!r.ok) return;
+    {
+      setUnread(r.data.unreadCount);
+      const list = r.data.notifications ?? [];
+      setItems(list);
 
-        // Nieuwe notificatie(s) → geluid (niet bij eerste lading, niet gedempt)
-        const seen = seenIdsRef.current;
-        const fresh = seen === null ? [] : list.filter((n) => !seen.has(n.id));
-        const isMuted =
-          typeof localStorage !== "undefined" &&
-          localStorage.getItem("gps-notif-mute") === "1";
-        if (fresh.length > 0 && !isMuted) {
-          for (let i = 0; i < Math.min(fresh.length, 3); i++) void playNotificationBeep();
-        }
-        const next = new Set(seen ?? []);
-        for (const n of list) next.add(n.id);
-        seenIdsRef.current = next;
+      // Nieuwe notificatie(s) → geluid (niet bij eerste lading, niet gedempt)
+      const seen = seenIdsRef.current;
+      const fresh = seen === null ? [] : list.filter((n) => !seen.has(n.id));
+      const isMuted =
+        typeof localStorage !== "undefined" &&
+        localStorage.getItem("gps-notif-mute") === "1";
+      if (fresh.length > 0 && !isMuted) {
+        for (let i = 0; i < Math.min(fresh.length, 3); i++) void playNotificationBeep();
       }
-    } catch {
-      // tijdelijke fout: teller blijft op laatst bekende waarde
+      const next = new Set(seen ?? []);
+      for (const n of list) next.add(n.id);
+      seenIdsRef.current = next;
     }
   }, []);
 
@@ -230,11 +232,7 @@ function NotificationBell() {
                   type="button"
                   className="text-[11px] text-blue-600 hover:underline"
                   onClick={async () => {
-                    await fetch("/api/notifications", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ all: true }),
-                    }).catch(() => {});
+                    await apiRequest("/api/notifications", jsonRequest("POST", { all: true }));
                     void refresh();
                   }}
                 >
@@ -339,31 +337,31 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
         if (signal?.aborted) return;
 
-        try {
-          const res = await fetch("/api/me", { signal });
-          if (signal?.aborted) return;
+        // D12: apiRequest i.p.v. ruwe fetch — aborts worden na de await via
+        // `signal` gecontroleerd; HTTP-status (401-redirect, 5xx-retry) komt
+        // uit `status` (netwerkfouten hebben dat veld niet).
+        const r = await apiRequest<{ username: string; role: string }>("/api/me", { signal });
+        if (signal?.aborted) return;
 
-          if (res.status === 401) {
-            router.push("/login");
-            return;
-          }
+        if (r.ok) {
+          setMe(r.data);
+          setLoadError(null);
+          setLoading(false);
+          return;
+        }
 
-          if (res.ok) {
-            const data = await res.json();
-            if (signal?.aborted) return;
-            setMe(data);
-            setLoadError(null);
-            setLoading(false);
-            return;
-          }
+        if (r.status === 401) {
+          router.push("/login");
+          return;
+        }
 
-          lastError = `Serverfout (${res.status})`;
-          // Alleen 5xx opnieuw proberen (transient); 4xx is een client-fout
-          if (res.status < 500) break;
-        } catch {
-          if (signal?.aborted) return;
-          lastError = "Netwerkfout — kon de server niet bereiken";
+        if (r.status == null) {
           // Netwerkfout: altijd opnieuw proberen
+          lastError = "Netwerkfout — kon de server niet bereiken";
+        } else {
+          lastError = `Serverfout (${r.status})`;
+          // Alleen 5xx opnieuw proberen (transient); 4xx is een client-fout
+          if (r.status < 500) break;
         }
 
         // Wachttijd vóór volgende poging; aborted → stoppen
@@ -394,11 +392,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   async function logout() {
-    try {
-      await fetch("/api/auth/logout", { method: "POST" });
-    } catch {
-      // Netwerkfout bij uitloggen — toch redirecten
-    }
+    // D12: apiRequest vangt netfouten op — toch redirecten (zelfde gedrag).
+    await apiRequest("/api/auth/logout", { method: "POST" });
     router.push("/");
   }
 

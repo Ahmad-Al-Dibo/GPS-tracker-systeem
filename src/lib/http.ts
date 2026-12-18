@@ -3,10 +3,12 @@
 // fout-extractie ("data?.error ?? Fout ${status}") + catch → "Netwerkfout".
 export type ApiResult<T> =
   | { ok: true; data: T }
-  | { ok: false; error: string };
+  | { ok: false; error: string; /** Alleen bij HTTP-fout; ontbreekt bij netwerk-/parsefouten. */ status?: number };
 
 /** Fetch + JSON + foutafhandeling in één aanroep.
- * Gooit nooit: netwerkfouten worden { ok:false, error:"Netwerkfout" }. */
+ * Gooit nooit: netwerkfouten worden { ok:false, error:"Netwerkfout" } (status
+ * ontbreekt dan — zo kan een aanroeper onderscheid maken tussen HTTP-fouten
+ * (bijv. 401-redirect, 5xx-retry) en onbereikbare server). */
 export async function apiRequest<T = unknown>(
   url: string,
   init?: RequestInit
@@ -17,7 +19,7 @@ export async function apiRequest<T = unknown>(
       | (T & { error?: string })
       | null;
     if (!res.ok) {
-      return { ok: false, error: data?.error ?? `Fout ${res.status}` };
+      return { ok: false, error: data?.error ?? `Fout ${res.status}`, status: res.status };
     }
     return { ok: true, data: data as T };
   } catch {
