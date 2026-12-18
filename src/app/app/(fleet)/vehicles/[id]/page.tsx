@@ -267,6 +267,94 @@ export default function VehicleDetailPage() {
     void loadMaintenance();
   }
 
+  // Brandstof (feature 4.4).
+  type FuelEntry = {
+    id: string;
+    liters: number;
+    price: number | null;
+    km: number;
+    at: string;
+    note: string | null;
+    createdBy: string;
+  };
+  type FuelStats = {
+    totalLiters: number;
+    totalPrice: number;
+    count: number;
+    litersPer100Km: number | null;
+    avgPricePerLiter: number | null;
+    distanceKm: number | null;
+  };
+  const [fuel, setFuel] = useState<{ entries: FuelEntry[]; stats: FuelStats }>({
+    entries: [],
+    stats: {
+      totalLiters: 0,
+      totalPrice: 0,
+      count: 0,
+      litersPer100Km: null,
+      avgPricePerLiter: null,
+      distanceKm: null,
+    },
+  });
+  const [fuelForm, setFuelForm] = useState({
+    liters: "",
+    price: "",
+    km: "",
+    at: new Date().toISOString().slice(0, 16),
+    note: "",
+  });
+  const [fuelBusy, setFuelBusy] = useState(false);
+
+  const loadFuel = useCallback(async () => {
+    const r = await apiRequest<{ entries: FuelEntry[]; stats: FuelStats }>(
+      `/api/vehicles/${id}/fuel`
+    );
+    if (r.ok) setFuel(r.data);
+  }, [id]);
+
+  useEffect(() => {
+    void loadFuel();
+  }, [loadFuel]);
+
+  async function addFuel() {
+    if (!fuelForm.liters || !fuelForm.km) {
+      setError("Liters en km-stand zijn verplicht");
+      return;
+    }
+    setFuelBusy(true);
+    const r = await apiRequest(
+      `/api/vehicles/${id}/fuel`,
+      jsonRequest("POST", {
+        liters: Number(fuelForm.liters),
+        price: fuelForm.price ? Number(fuelForm.price) : null,
+        km: Number(fuelForm.km),
+        at: new Date(fuelForm.at).toISOString(),
+        note: fuelForm.note.trim() || null,
+      })
+    );
+    setFuelBusy(false);
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    setError(null);
+    setFuelForm({ ...fuelForm, liters: "", price: "", note: "" });
+    void loadFuel();
+  }
+
+  async function removeFuel(fid: string) {
+    if (!confirm("Tankbeurt verwijderen?")) return;
+    const r = await apiRequest(`/api/vehicles/${id}/fuel/${fid}`, {
+      method: "DELETE",
+    });
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    setError(null);
+    void loadFuel();
+  }
+
   async function remove() {
     if (!confirm("Voertuig naar de prullenbak verplaatsen? GPS-geschiedenis blijft bewaard en je kunt herstellen.")) return;
     await apiRequest(`/api/vehicles/${id}`, { method: "DELETE" });
@@ -747,6 +835,155 @@ export default function VehicleDetailPage() {
             De dagelijkse onderhoudsjob maakt bij &quot;nadert&quot; of
             &quot;vervallen&quot; automatisch een taak en melding — een keer per
             regel, tot je &quot;Gedaan&quot; drukt.
+          </p>
+        </div>
+
+        {/* Brandstof (feature 4.4) */}
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="mb-3 font-semibold text-slate-900">Brandstof</h2>
+
+          {/* Statistiek */}
+          <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="rounded-lg bg-slate-50 px-3 py-2">
+              <p className="text-[11px] text-slate-400">Verbruik</p>
+              <p className="text-sm font-semibold text-slate-800">
+                {fuel.stats.litersPer100Km != null
+                  ? `${fuel.stats.litersPer100Km} l/100km`
+                  : "—"}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-50 px-3 py-2">
+              <p className="text-[11px] text-slate-400">Getankt</p>
+              <p className="text-sm font-semibold text-slate-800">
+                {fuel.stats.totalLiters} l
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-50 px-3 py-2">
+              <p className="text-[11px] text-slate-400">Kosten</p>
+              <p className="text-sm font-semibold text-slate-800">
+                {fuel.stats.totalPrice > 0
+                  ? `€ ${fuel.stats.totalPrice.toFixed(2)}`
+                  : "—"}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-50 px-3 py-2">
+              <p className="text-[11px] text-slate-400">€ per liter</p>
+              <p className="text-sm font-semibold text-slate-800">
+                {fuel.stats.avgPricePerLiter != null
+                  ? `€ ${fuel.stats.avgPricePerLiter.toFixed(3)}`
+                  : "—"}
+              </p>
+            </div>
+          </div>
+
+          {fuel.entries.length > 0 ? (
+            <ul className="space-y-2">
+              {fuel.entries.slice(0, 8).map((e) => (
+                <li
+                  key={e.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 px-3 py-2 text-sm"
+                >
+                  <div>
+                    <span className="font-medium text-slate-800">
+                      {e.liters} l
+                    </span>
+                    {e.price != null && (
+                      <span className="text-slate-500">
+                        {" "}
+                        · € {e.price.toFixed(2)}
+                      </span>
+                    )}
+                    <span className="text-slate-500"> · {e.km} km</span>
+                    <p className="text-xs text-slate-400">
+                      {new Date(e.at).toLocaleString("nl-NL")}
+                      {e.note ? ` · ${e.note}` : ""} · {e.createdBy}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => void removeFuel(e.id)}
+                    title="Verwijderen"
+                    className="rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-500 hover:bg-slate-50"
+                  >
+                    ✕
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mb-3 text-sm text-slate-400">
+              Nog geen tankbeurten geregistreerd — vul er één in om verbruik en
+              kosten te zien.
+            </p>
+          )}
+
+          {/* Nieuwe tankbeurt */}
+          <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
+            <label className="text-xs">
+              <span className="mb-1 block text-slate-500">Liters</span>
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                value={fuelForm.liters}
+                onChange={(e) => setFuelForm({ ...fuelForm, liters: e.target.value })}
+                placeholder="45"
+                className="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+              />
+            </label>
+            <label className="text-xs">
+              <span className="mb-1 block text-slate-500">Prijs (€)</span>
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                value={fuelForm.price}
+                onChange={(e) => setFuelForm({ ...fuelForm, price: e.target.value })}
+                placeholder="85,50"
+                className="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+              />
+            </label>
+            <label className="text-xs">
+              <span className="mb-1 block text-slate-500">Km-stand</span>
+              <input
+                type="number"
+                min={0}
+                value={fuelForm.km}
+                onChange={(e) => setFuelForm({ ...fuelForm, km: e.target.value })}
+                placeholder="115000"
+                className="w-28 rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+              />
+            </label>
+            <label className="text-xs">
+              <span className="mb-1 block text-slate-500">Datum/tijd</span>
+              <input
+                type="datetime-local"
+                value={fuelForm.at}
+                onChange={(e) => setFuelForm({ ...fuelForm, at: e.target.value })}
+                className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+              />
+            </label>
+            <label className="text-xs sm:flex-1">
+              <span className="mb-1 block text-slate-500">Notitie</span>
+              <input
+                value={fuelForm.note}
+                onChange={(e) => setFuelForm({ ...fuelForm, note: e.target.value })}
+                placeholder="bijv. Shell A12"
+                className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+              />
+            </label>
+            <button
+              onClick={() => void addFuel()}
+              disabled={fuelBusy}
+              className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+            >
+              + Tankbeurt
+            </button>
+          </div>
+          <p className="mt-2 text-xs text-slate-400">
+            Verbruik = getankte liters tussen de eerste en laatste beurt, gedeeld
+            door de gereden afstand. Automatische brandstofmeting (IO) meldt een
+            snelle daling zodra de brandstof-IO-ID op de Instellingen-pagina
+            staat.
           </p>
         </div>
 

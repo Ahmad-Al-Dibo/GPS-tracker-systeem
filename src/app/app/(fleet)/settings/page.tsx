@@ -17,6 +17,8 @@ type Settings = {
   webhookUrl: string | null;
   webhookSecretSet?: boolean;
   escalationMinutes: number;
+  // Brandstof-IO (feature 4.4)
+  fuelIoId: number | null;
 };
 
 export default function SettingsPage() {
@@ -220,6 +222,25 @@ export default function SettingsPage() {
                   ? "•••••••• (ingesteld — laat leeg om te behouden)"
                   : "Nog niet ingesteld"
               }
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50"
+            />
+          </label>
+          <label className="text-sm">
+            Brandstof-IO-ID (FMC920)
+            <input
+              type="number"
+              min={0}
+              max={65535}
+              value={settings.fuelIoId ?? ""}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  fuelIoId: e.target.value === "" ? null : Number(e.target.value),
+                })
+              }
+              disabled={!isAdmin}
+              title="IO-ID van het brandstofniveau-element in de GPS-zendingen; leeg = brandstofmonitor uit"
+              placeholder="bijv. 2"
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50"
             />
           </label>

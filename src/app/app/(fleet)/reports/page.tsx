@@ -45,6 +45,12 @@ const REPORT_TYPES: ReportType[] = [
     desc: "Status, prioriteit, toewijzing, vervaldatum en te-laat-indicatie.",
     icon: "📋",
   },
+  {
+    type: "fuel",
+    title: "Brandstof & verbruik",
+    desc: "Tankbeurten met liters, kosten, km-stand en wie het invoerde.",
+    icon: "⛽",
+  },
 ];
 
 type Preview = {
