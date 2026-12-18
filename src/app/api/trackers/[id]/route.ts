@@ -10,6 +10,7 @@ import { Prisma, type GpsDevice, type IngestSource } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireTrackerAccess, jsonError, deviceVerificationStatus, findOwnedVehicle } from "@/lib/api-helpers";
 import { assignDevice } from "@/lib/device-assign";
+import { trackerLabel, hardwareDetail } from "@/lib/tracker-dto";
 import { trackerMetadataSchema } from "@/lib/tracker-identity";
 import { logAudit } from "@/lib/audit";
 import { sourceTrackingState, liveSpeedKmh, deviceConnectionState, lastKnownSpeedKmh } from "@/lib/tracking-state";
@@ -43,9 +44,7 @@ const patchSchema = z.object({
 function deviceDetail(device: GpsDevice, vehicle: IngestSource | null) {
   const state = deviceConnectionState(device.lastSeenAt, device.status);
   const lastRecord = (device.lastRecord ?? null) as Record<string, unknown> | null;
-  const label =
-    device.label?.trim() ||
-    (device.imei ? `Apparaat ${device.imei.slice(-6)}` : "Onbekend apparaat");
+  const label = trackerLabel(device.label, device.imei);
   const lastSeen = device.lastSeenAt ?? device.createdAt;
   return {
     id: device.id,
@@ -81,26 +80,7 @@ function deviceDetail(device: GpsDevice, vehicle: IngestSource | null) {
     vehicleType: vehicle?.vehicleType ?? null,
     trackerSerial: null,
     iconEmoji: "📡",
-    hardware: {
-      id: device.id,
-      imei: device.imei,
-      deviceType: device.deviceType,
-      status: device.status,
-      brand: device.brand,
-      model: device.model,
-      protocol: device.protocol,
-      simCardNumber: device.simCardNumber,
-      firmware: device.firmware,
-      label: device.label,
-      lastSeenAt: device.lastSeenAt?.toISOString() ?? null,
-      lastRecordCount: device.lastRecordCount,
-      lastFixAt: device.lastFixAt?.toISOString() ?? null,
-      lastLat: device.lastLat,
-      lastLon: device.lastLon,
-      lastSpeedMps: device.lastSpeedMps,
-      assignedAt: device.assignedAt?.toISOString() ?? null,
-      createdAt: device.createdAt.toISOString(),
-    },
+    hardware: hardwareDetail(device),
     recentPoints: [] as DetailPoint[],
   };
 }
@@ -143,28 +123,7 @@ function sourceDetail(source: IngestSource, device: GpsDevice | null) {
     vehicleType: source.vehicleType,
     trackerSerial: source.trackerSerial,
     iconEmoji: source.iconEmoji,
-    hardware: device
-      ? {
-          id: device.id,
-          imei: device.imei,
-          deviceType: device.deviceType,
-          status: device.status,
-          brand: device.brand,
-          model: device.model,
-          protocol: device.protocol,
-          simCardNumber: device.simCardNumber,
-          firmware: device.firmware,
-          label: device.label,
-          lastSeenAt: device.lastSeenAt?.toISOString() ?? null,
-          lastRecordCount: device.lastRecordCount,
-          lastFixAt: device.lastFixAt?.toISOString() ?? null,
-          lastLat: device.lastLat,
-          lastLon: device.lastLon,
-          lastSpeedMps: device.lastSpeedMps,
-          assignedAt: device.assignedAt?.toISOString() ?? null,
-          createdAt: device.createdAt.toISOString(),
-        }
-      : null,
+    hardware: device ? hardwareDetail(device) : null,
     recentPoints: [] as DetailPoint[],
   };
 }

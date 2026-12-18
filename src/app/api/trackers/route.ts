@@ -11,6 +11,7 @@ import { prisma } from "@/lib/db";
 import { requireAuth, deviceVerificationStatus } from "@/lib/api-helpers";
 import { z } from "zod";
 import { sourceTrackingState, liveSpeedKmh, deviceConnectionState } from "@/lib/tracking-state";
+import { trackerLabel, hardwareInfo } from "@/lib/tracker-dto";
 
 const trackerCreateSchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -68,7 +69,7 @@ function deviceToTracker(d: {
 }) {
   const state = deviceConnectionState(d.lastSeenAt, d.status);
   const verificationStatus = deviceVerificationStatus(d);
-  const label = d.label?.trim() || (d.imei ? `Apparaat ${d.imei.slice(-6)}` : "Onbekend apparaat");
+  const label = trackerLabel(d.label, d.imei);
   const lastSeen = d.lastSeenAt ?? d.createdAt;
   return {
     id: d.id,
@@ -91,17 +92,7 @@ function deviceToTracker(d: {
     iconEmoji: "📡",
     vehicleId: d.vehicle?.id ?? null,
     vehicleName: d.vehicle ? (d.vehicle.displayName ?? d.vehicle.name) : null,
-    hardware: {
-      id: d.id,
-      imei: d.imei,
-      status: d.status,
-      brand: d.brand,
-      model: d.model,
-      protocol: d.protocol,
-      label: d.label,
-      lastRecordCount: d.lastRecordCount,
-      lastFixAt: d.lastFixAt?.toISOString() ?? null,
-    },
+    hardware: hardwareInfo(d),
     categories: d.trackerCategories.map((entry) => entry.category),
   };
 }
@@ -239,19 +230,7 @@ export async function GET(req: NextRequest) {
       iconEmoji: t.iconEmoji,
       vehicleId: t.sourceType === "mobile" ? null : t.id,
       vehicleName: t.sourceType === "mobile" ? null : (t.displayName ?? t.name),
-      hardware: device
-        ? {
-            id: device.id,
-            imei: device.imei,
-            status: device.status,
-            brand: device.brand,
-            model: device.model,
-            protocol: device.protocol,
-            label: device.label,
-            lastRecordCount: device.lastRecordCount,
-            lastFixAt: device.lastFixAt?.toISOString() ?? null,
-          }
-        : null,
+      hardware: device ? hardwareInfo(device) : null,
       categories: t.trackerCategories.map((entry) => entry.category),
     };
   });
