@@ -276,6 +276,7 @@ model IngestSource {
   devices  GpsDevice[]
   vehicleCategories VehicleCategory[]
   trackerCategories TrackerSourceCategory[]
+  maintenanceSchedules MaintenanceSchedule[]
 
   @@index([ownerUserId])
   @@index([vehicleGroup])
@@ -753,6 +754,39 @@ model TaskValidation {
 
   @@index([enabled, atTime])
   @@map("task_validations")
+}
+
+// ─── Onderhoud (feature 4.2) ─────────────────────────────
+
+/// Onderhoudsregel per voertuig: "olie vissen elke 15.000 km", "banden elke
+/// 12 maanden". De job (lib/jobs/maintenance-check) markeert naderend/overdue
+/// en maakt automatisch een taak + melding (idempotent via notifiedAt).
+model MaintenanceSchedule {
+  id         String   @id @default(uuid()) @db.Uuid
+  vehicleId  String   @map("vehicle_id") @db.Uuid
+  /// Vrij label, bv. "Olie vissen", "APK", "Banden vervangen"
+  type       String
+  /// Interval in km (volgende keer = km-stand bij beurt + interval)
+  intervalKm Float?   @map("interval_km")
+  /// Interval in dagen
+  intervalDays Int?   @map("interval_days")
+  /// Volgende vervaldatum in km-stand
+  nextDueKm  Float?   @map("next_due_km")
+  /// Volgende vervaldatum in tijd
+  nextDueAt  DateTime? @map("next_due_at")
+  /// Laatste keer "gedaan" geregistreerd
+  lastDoneAt DateTime? @map("last_done_at")
+  /// Wanneer de job voor het laatst taak+melding maakte (idempotentie;
+  /// na "gedaan" weer null → volgende cyclus meldt opnieuw)
+  notifiedAt DateTime? @map("notified_at")
+  enabled    Boolean  @default(true)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  vehicle IngestSource @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([vehicleId])
+  @@map("maintenance_schedules")
 }
 
 // ─── Notifications ──────────────────────────────────────
