@@ -31,27 +31,8 @@ const PRESETS: { key: Preset; label: string }[] = [
   { key: "custom", label: "Aangepast" },
 ];
 
-function rangeFor(preset: Preset): { from: Date; to: Date } {
-  const now = new Date();
-  const startOfToday = new Date(now);
-  startOfToday.setHours(0, 0, 0, 0);
-  switch (preset) {
-    case "1h":
-      return { from: new Date(now.getTime() - 60 * 60_000), to: now };
-    case "today":
-      return { from: startOfToday, to: now };
-    case "yesterday": {
-      const start = new Date(startOfToday);
-      start.setDate(start.getDate() - 1);
-      const end = new Date(startOfToday);
-      return { from: start, to: end };
-    }
-    case "7d":
-      return { from: new Date(now.getTime() - 7 * 24 * 60 * 60_000), to: now };
-    default:
-      return { from: startOfToday, to: now };
-  }
-}
+// D15: presetlogica gedeeld met de rapport-pagina (lib/date-presets).
+import { historyPresetRange as rangeFor } from "@/lib/date-presets";
 
 function toLocalInput(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
