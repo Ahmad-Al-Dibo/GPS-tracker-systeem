@@ -12,6 +12,7 @@ import { processIngest } from "@/lib/rules/events";
 import { publishVehiclePosition } from "@/lib/realtime";
 import { computeSignalStatus, signalStatusLabel } from "@/lib/tracking-state";
 import { checkGeofenceTransitions } from "@/lib/geofence-notify";
+import { checkFuelDrop } from "@/lib/fuel-monitor";
 
 export type IngestNextState = {
   latitude: number;
@@ -68,6 +69,12 @@ export async function publishIngestSideEffects(input: {
   };
   processIngest(refreshed).catch((err) => {
     console.error("Rule evaluation failed:", err);
+  });
+
+  // 1b. Brandstofmonitor (feature 4.4): "snelle daling"-diefstalalert
+  // (fire-and-forget; slaat over als brandstof-IO niet geconfigureerd is).
+  checkFuelDrop(prev).catch((err) => {
+    console.error("Fuel monitor failed:", err);
   });
 
   // 2. Real-time: meld de nieuwe positie aan verbonden browsers (SSE).
