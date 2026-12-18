@@ -150,7 +150,10 @@ check("web-app gezond na load", h.body?.status === "ok", `status=${h.body?.statu
 const devIds = (await prisma.gpsDevice.findMany({ where: { imei: { in: imeis } }, select: { id: true } })).map((d) => d.id);
 await prisma.ingestPoint.deleteMany({ where: { deviceId: { in: devIds } } });
 await prisma.gpsDevice.deleteMany({ where: { id: { in: devIds } } });
-await api(`/api/vehicles/${vehicleId}?permanent=true`, { method: "DELETE" });
+// T2-fix: permanent vereist een record UIT de prullenbak + confirm=true —
+// eerst soft delete, dan purge (anders 409/400 en bleef de test staan).
+await api(`/api/vehicles/${vehicleId}`, { method: "DELETE" });
+await api(`/api/vehicles/${vehicleId}?permanent=true&confirm=true`, { method: "DELETE" });
 sessions.forEach((s) => s.destroy());
 await prisma.$disconnect();
 

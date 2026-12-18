@@ -108,12 +108,21 @@ const veh = await api(cookie, "/api/vehicles", {
 const vehicleId = veh.body?.id ?? veh.body?.vehicle?.id;
 check("setup: testvoertuig", !!vehicleId, `status ${veh.status}`);
 
-// --- A. unknown IMEI ----------------------------------------------------------
+// --- A. onbekend IMEI → auto-registratie (Phase 2) ---------------------------
+// Sinds Phase 2 wordt een onbekende IMEI automatisch aangemaakt als GpsDevice
+// (pending, ongekoppeld; rate-limit 20/uur op de publieke poort). De oude
+// verwachting "geen ACK" was test-drift van vóór auto-registratie (pre-Phase-2).
 const unknown = await tcpSession("999999999999999", [buildFrame([buildRecord(Date.now(), 52.0, 6.0)])]);
 check(
-  "A. unknown IMEI -> geen ACK (records geweigerd)",
-  unknown.acks.length === 0 || unknown.acks[0] === 0,
+  "A. onbekend IMEI -> geaccepteerd (auto-registratie)",
+  unknown.handshake === 0x01 && unknown.acks[0] === 1,
   `handshake=${unknown.handshake?.toString(16)} acks=${JSON.stringify(unknown.acks)}`
+);
+const unknownDev = await prisma.gpsDevice.findUnique({ where: { imei: "999999999999999" } });
+check(
+  "A. auto-registreerd als pending, ongekoppeld apparaat",
+  unknownDev?.status === "pending" && unknownDev?.vehicleId == null,
+  `status=${unknownDev?.status} vehicleId=${unknownDev?.vehicleId}`
 );
 
 // --- B. 70 gelijktijdige devices ---------------------------------------------
@@ -188,10 +197,13 @@ check("E3. laatste positie bewaard na offline", d3.lastLat != null, `lat=${d3.la
 check("E4. stale snelheid NIET als live getoond", d3.speedLiveKmh === null, `speedLive=${d3.speedLiveKmh} lastSpeed=${d3.lastSpeedKmh}`);
 
 // --- opruimen -----------------------------------------------------------------
-const devIds = (await prisma.gpsDevice.findMany({ where: { imei: { in: imeis } }, select: { id: true } })).map((d) => d.id);
+const devIds = (await prisma.gpsDevice.findMany({ where: { imei: { in: [...imeis, "999999999999999"] } }, select: { id: true } })).map((d) => d.id);
 await prisma.ingestPoint.deleteMany({ where: { deviceId: { in: devIds } } });
 await prisma.gpsDevice.deleteMany({ where: { id: { in: devIds } } });
-await api(cookie, `/api/vehicles/${vehicleId}?permanent=true`, { method: "DELETE" });
+// T2-fix: permanent vereist een record UIT de prullenbak + confirm=true —
+// eerst soft delete, dan purge (anders 409/400 en bleef de test staan).
+await api(cookie, `/api/vehicles/${vehicleId}`, { method: "DELETE" });
+await api(cookie, `/api/vehicles/${vehicleId}?permanent=true&confirm=true`, { method: "DELETE" });
 await prisma.$disconnect();
 
 console.log(failures === 0 ? "\nWP12-TCP/LOAD-TESTS GESLAAGD" : `\n${failures} TESTS MISLUKT`);
