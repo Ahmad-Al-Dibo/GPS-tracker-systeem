@@ -6,6 +6,7 @@
 //   - weergave (voertuig + tijdsvenster) opslaan in een categorie (scope=history).
 // De route zelf wordt op de kaart getekend via onTrail.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { haversineDistance } from "@/lib/distance";
 
 type TrailPoint = { latitude: number; longitude: number; speedMps: number | null; sampledAt: string };
 
@@ -57,15 +58,10 @@ function toLocalInput(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** Haversine-afstand in km tussen twee punten. */
+/** Haversine-afstand in km tussen twee punten — delegeert aan lib/distance
+ * (D2-fix: eigen kopie met afwijkende constante/numeriek pad verwijderd). */
 function haversineKm(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }): number {
-  const R = 6371;
-  const dLat = ((b.latitude - a.latitude) * Math.PI) / 180;
-  const dLon = ((b.longitude - a.longitude) * Math.PI) / 180;
-  const la1 = (a.latitude * Math.PI) / 180;
-  const la2 = (b.latitude * Math.PI) / 180;
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(h));
+  return haversineDistance(a.latitude, a.longitude, b.latitude, b.longitude) / 1000;
 }
 
 function computeStats(points: TrailPoint[]) {
