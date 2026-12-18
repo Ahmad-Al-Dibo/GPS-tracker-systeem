@@ -11,6 +11,7 @@ import {
   type EntityCategory,
 } from "@/components/entity-category-controls";
 import { apiRequest, jsonRequest } from "@/lib/http";
+import { useSelection } from "@/lib/use-selection";
 
 type Vehicle = {
   id: string;
@@ -45,7 +46,9 @@ export default function VehiclesPage() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [search, setSearch] = useState("");
   const [categoryFilterId, setCategoryFilterId] = useState("");
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // D16: gedeelde selectie-hook (deze Set-logica stond gekopieerd op de
+  // personenpagina).
+  const selection = useSelection();
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
@@ -99,28 +102,7 @@ export default function VehiclesPage() {
 
   function changeCategoryFilter(id: string) {
     setCategoryFilterId(id);
-    setSelectedIds(new Set());
-  }
-
-  function toggleVehicle(id: string) {
-    setSelectedIds((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
-
-  function toggleVisibleVehicles() {
-    setSelectedIds((current) => {
-      const next = new Set(current);
-      const allSelected = filtered.length > 0 && filtered.every((vehicle) => next.has(vehicle.id));
-      for (const vehicle of filtered) {
-        if (allSelected) next.delete(vehicle.id);
-        else next.add(vehicle.id);
-      }
-      return next;
-    });
+    selection.clear();
   }
 
   // Status komt van de API (lib/tracking-state); fallback op leeftijd voor
@@ -157,11 +139,11 @@ export default function VehiclesPage() {
 
       <EntityCategoryControls
         scope="vehicle"
-        selectedItems={[...selectedIds].map((id) => ({ id }))}
+        selectedItems={[...selection.selectedIds].map((id) => ({ id }))}
         filterCategoryId={categoryFilterId}
         onFilterChange={changeCategoryFilter}
         onItemsChanged={() => void load()}
-        onSelectionClear={() => setSelectedIds(new Set())}
+        onSelectionClear={selection.clear}
         onError={setError}
       />
 
@@ -242,8 +224,8 @@ export default function VehiclesPage() {
                 <th className="px-4 py-3">
                   <input
                     type="checkbox"
-                    checked={filtered.length > 0 && filtered.every((vehicle) => selectedIds.has(vehicle.id))}
-                    onChange={toggleVisibleVehicles}
+                    checked={selection.hasAll(filtered.map((vehicle) => vehicle.id))}
+                    onChange={() => selection.toggleAll(filtered.map((vehicle) => vehicle.id))}
                     aria-label="Alle zichtbare voertuigen selecteren"
                   />
                 </th>
@@ -262,8 +244,8 @@ export default function VehiclesPage() {
                   <td className="px-4 py-3" onClick={(event) => event.stopPropagation()}>
                     <input
                       type="checkbox"
-                      checked={selectedIds.has(v.id)}
-                      onChange={() => toggleVehicle(v.id)}
+                      checked={selection.has(v.id)}
+                      onChange={() => selection.toggle(v.id)}
                       aria-label={`${v.displayName} selecteren`}
                     />
                   </td>

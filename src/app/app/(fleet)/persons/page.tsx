@@ -10,6 +10,7 @@ import {
 } from "@/components/entity-category-controls";
 import { DocumentList, FileUploader, useDocuments, usePhotoMap } from "@/components/upload";
 import { apiRequest, jsonRequest } from "@/lib/http";
+import { useSelection } from "@/lib/use-selection";
 
 type Person = {
   id: string;
@@ -40,7 +41,9 @@ export default function PersonsPage() {
   const [persons, setPersons] = useState<Person[]>([]);
   const [search, setSearch] = useState("");
   const [categoryFilterId, setCategoryFilterId] = useState("");
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // D16: gedeelde selectie-hook (deze Set-logica stond gekopieerd op de
+  // voertuigpagina).
+  const selection = useSelection();
   const [editing, setEditing] = useState<Person | "new" | null>(null);
   const [form, setForm] = useState(EMPTY);
   const [error, setError] = useState<string | null>(null);
@@ -100,28 +103,7 @@ export default function PersonsPage() {
 
   function changeCategoryFilter(id: string) {
     setCategoryFilterId(id);
-    setSelectedIds(new Set());
-  }
-
-  function togglePerson(id: string) {
-    setSelectedIds((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
-
-  function toggleVisiblePersons() {
-    setSelectedIds((current) => {
-      const next = new Set(current);
-      const allSelected = filtered.length > 0 && filtered.every((person) => next.has(person.id));
-      for (const person of filtered) {
-        if (allSelected) next.delete(person.id);
-        else next.add(person.id);
-      }
-      return next;
-    });
+    selection.clear();
   }
 
   // Eén batch-query voor de avatar-foto's in de tabel.
@@ -154,11 +136,11 @@ export default function PersonsPage() {
 
       <EntityCategoryControls
         scope="person"
-        selectedItems={[...selectedIds].map((id) => ({ id }))}
+        selectedItems={[...selection.selectedIds].map((id) => ({ id }))}
         filterCategoryId={categoryFilterId}
         onFilterChange={changeCategoryFilter}
         onItemsChanged={() => void load()}
-        onSelectionClear={() => setSelectedIds(new Set())}
+        onSelectionClear={selection.clear}
         onError={setError}
       />
 
@@ -232,8 +214,8 @@ export default function PersonsPage() {
                 <th className="px-4 py-3">
                   <input
                     type="checkbox"
-                    checked={filtered.length > 0 && filtered.every((person) => selectedIds.has(person.id))}
-                    onChange={toggleVisiblePersons}
+                    checked={selection.hasAll(filtered.map((person) => person.id))}
+                    onChange={() => selection.toggleAll(filtered.map((person) => person.id))}
                     aria-label="Alle zichtbare personen selecteren"
                   />
                 </th>
@@ -251,8 +233,8 @@ export default function PersonsPage() {
                   <td className="px-4 py-3">
                     <input
                       type="checkbox"
-                      checked={selectedIds.has(p.id)}
-                      onChange={() => togglePerson(p.id)}
+                      checked={selection.has(p.id)}
+                      onChange={() => selection.toggle(p.id)}
                       aria-label={`${p.name} selecteren`}
                     />
                   </td>
