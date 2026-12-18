@@ -11,6 +11,7 @@ import {
   type AvailableLayers,
 } from "@/lib/map-filters";
 import { parseGeofences } from "@/lib/map-data";
+import { apiRequest, jsonRequest } from "@/lib/http";
 import { ErrorBanner } from "@/components/ui";
 import { Modal } from "@/components/modal";
 import type {
@@ -185,28 +186,22 @@ function LocationsPageContent() {
     const params = new URLSearchParams({ status: statusFilter });
     if (typeFilter) params.set("type", typeFilter);
     if (debouncedSearch.trim()) params.set("q", debouncedSearch.trim());
-    const res = await fetch(`/api/locations?${params}`);
-    if (res.ok) {
-      const d = await res.json();
-      setLocations(d.locations);
-    }
+    // D12: gedeelde apiRequest i.p.v. ruwe fetch + json + fout-extractie.
+    const r = await apiRequest<{ locations: ManagedLocation[] }>(`/api/locations?${params}`);
+    if (r.ok) setLocations(r.data.locations);
   }, [statusFilter, typeFilter, debouncedSearch]);
 
   const loadAll = useCallback(async () => {
-    const [zRes, rRes] = await Promise.all([
-      fetch("/api/geofences"),
-      fetch("/api/routes"),
+    const [zones, routes] = await Promise.all([
+      apiRequest<{ geofences: unknown[] }>("/api/geofences"),
+      apiRequest<{ routes: RouteRow[] }>("/api/routes"),
     ]);
-    if (zRes.ok) {
-      const d = await zRes.json();
+    if (zones.ok) {
       // Gedeelde parser: veilige per-row JSON.parse (corrupte rijen worden
       // overgeslagen in plaats van de hele load te laten falen).
-      setZones(parseGeofences(d.geofences));
+      setZones(parseGeofences(zones.data.geofences));
     }
-    if (rRes.ok) {
-      const d = await rRes.json();
-      setRoutes(d.routes);
-    }
+    if (routes.ok) setRoutes(routes.data.routes);
   }, []);
 
   useEffect(() => {
@@ -295,20 +290,20 @@ function LocationsPageContent() {
     setGeoBusy(true);
     setGeoError(null);
     try {
-      const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`);
-      const d = await res.json().catch(() => null);
+      // D12: apiRequest vangt netwerkfouten zelf (geen losse catch meer).
+      const r = await apiRequest<{ results?: GeocodeCandidate[] }>(
+        `/api/geocode?q=${encodeURIComponent(q)}`
+      );
       if (seq !== geoSeqRef.current) return;
-      if (!res.ok) {
-        setGeoError(d?.error ?? `Fout ${res.status}`);
+      if (!r.ok) {
+        setGeoError(r.error);
         setGeoResults([]);
         return;
       }
-      setGeoResults(d.results ?? []);
-      if ((d.results ?? []).length === 0) {
+      setGeoResults(r.data.results ?? []);
+      if ((r.data.results ?? []).length === 0) {
         setGeoError("Geen resultaten — probeer een vollediger adres (straat + huisnummer + plaats).");
       }
-    } catch {
-      if (seq === geoSeqRef.current) setGeoError("Netwerkfout bij geocoding");
     } finally {
       if (seq === geoSeqRef.current) setGeoBusy(false);
     }
@@ -356,14 +351,10 @@ function LocationsPageContent() {
         payload.expiresAt = form.expiresAt ? new Date(form.expiresAt).toISOString() : null;
       }
       const url = editingId ? `/api/locations/${editingId}` : "/api/locations";
-      const res = await fetch(url, {
-        method: editingId ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const d = await res.json().catch(() => null);
-      if (!res.ok) {
-        setError(d?.error ?? `Fout ${res.status}`);
+      // D12: apiRequest + jsonRequest i.p.v. ruwe fetch.
+      const r = await apiRequest(url, jsonRequest(editingId ? "PATCH" : "POST", payload));
+      if (!r.ok) {
+        setError(r.error);
         return;
       }
       setShowForm(false);
@@ -378,10 +369,9 @@ function LocationsPageContent() {
   async function deleteLocation(id: string) {
     if (!confirm("Locatie naar prullenbak van deze module verplaatsen?")) return;
     setError(null);
-    const res = await fetch(`/api/locations/${id}`, { method: "DELETE" });
-    if (!res.ok) {
-      const d = await res.json().catch(() => null);
-      setError(d?.error ?? `Verwijderen mislukt (${res.status})`);
+    const r = await apiRequest(`/api/locations/${id}`, { method: "DELETE" });
+    if (!r.ok) {
+      setError(r.error);
       return;
     }
     void loadLocations();
@@ -389,10 +379,9 @@ function LocationsPageContent() {
 
   async function restoreLocation(id: string) {
     setError(null);
-    const res = await fetch(`/api/locations/${id}/restore`, { method: "POST" });
-    if (!res.ok) {
-      const d = await res.json().catch(() => null);
-      setError(d?.error ?? `Herstellen mislukt (${res.status})`);
+    const r = await apiRequest(`/api/locations/${id}/restore`, { method: "POST" });
+    if (!r.ok) {
+      setError(r.error);
       return;
     }
     void loadLocations();
@@ -402,16 +391,14 @@ function LocationsPageContent() {
   async function createRoute() {
     const name = prompt("Naam van de nieuwe route:");
     if (!name?.trim()) return;
-    const res = await fetch("/api/routes", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: name.trim(), points: [] }),
-    });
-    if (res.ok) {
-      const r = await res.json();
+    const r = await apiRequest<{ id: string; name: string; description: string | null }>(
+      "/api/routes",
+      jsonRequest("POST", { name: name.trim(), points: [] })
+    );
+    if (r.ok) {
       void loadAll();
-      setSelectedRouteId(r.id);
-      setRouteForm({ name: r.name, description: r.description ?? "" });
+      setSelectedRouteId(r.data.id);
+      setRouteForm({ name: r.data.name, description: r.data.description ?? "" });
       setRoutePoints([]);
       setTab("routes");
     }
@@ -504,18 +491,17 @@ function LocationsPageContent() {
     }
     setRouteBusy(true);
     try {
-      const res = await fetch(`/api/routes/${selectedRouteId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      // D12: apiRequest + jsonRequest i.p.v. ruwe fetch.
+      const r = await apiRequest(
+        `/api/routes/${selectedRouteId}`,
+        jsonRequest("PATCH", {
           name: routeForm.name.trim(),
           description: routeForm.description.trim() || null,
           points: routePoints,
-        }),
-      });
-      if (!res.ok) {
-        const d = await res.json().catch(() => null);
-        alert(d?.error ?? `Fout ${res.status}`);
+        })
+      );
+      if (!r.ok) {
+        alert(r.error);
         return;
       }
       void loadAll();
@@ -525,14 +511,14 @@ function LocationsPageContent() {
   }
 
   async function duplicateRoute(id: string) {
-    const res = await fetch(`/api/routes/${id}/duplicate`, { method: "POST" });
-    if (res.ok) void loadAll();
+    const r = await apiRequest(`/api/routes/${id}/duplicate`, { method: "POST" });
+    if (r.ok) void loadAll();
   }
 
   async function deleteRoute(id: string) {
     if (!confirm("Route verwijderen?")) return;
-    const res = await fetch(`/api/routes/${id}`, { method: "DELETE" });
-    if (res.ok) {
+    const r = await apiRequest(`/api/routes/${id}`, { method: "DELETE" });
+    if (r.ok) {
       if (selectedRouteId === id) setSelectedRouteId(null);
       void loadAll();
     }
@@ -543,24 +529,23 @@ function LocationsPageContent() {
     setRouteBusy(true);
     try {
       const coords = routePoints.map((p) => ({ latitude: p.latitude, longitude: p.longitude }));
-      const res = await fetch("/api/routes/road", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ points: coords }),
-      });
-      const d = await res.json().catch(() => null);
-      if (res.ok && d?.route) {
-        setRouteRoad(d.route.coordinates);
+      const r = await apiRequest<{ route?: { coordinates: [number, number][]; distanceKmh: number; durationMin: number } | null }>(
+        "/api/routes/road",
+        jsonRequest("POST", { points: coords })
+      );
+      if (r.ok && r.data.route) {
+        setRouteRoad(r.data.route.coordinates);
         setRouteRoadInfo({
-          distanceKm: d.route.distanceKm,
-          durationMin: d.route.durationMin,
+          distanceKm: r.data.route.distanceKmh,
+          durationMin: r.data.route.durationMin,
         });
       } else {
         setRouteRoad(null);
         setRouteRoadInfo(null);
         alert(
-          d?.error ??
-            "Straatroute niet beschikbaar — de kaart toont een rechte lijn tussen de punten."
+          r.ok
+            ? "Straatroute niet beschikbaar — de kaart toont een rechte lijn tussen de punten."
+            : r.error
         );
       }
     } finally {
@@ -637,22 +622,20 @@ Tijdelijke locatie,"Stationsstraat 12, Enschede",temporary,2026-12-25T18:00:00,"
     setImportBusy(true);
     setImportResult(null);
     try {
-      const res = await fetch("/api/locations/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: importText, geocodeRows: true }),
-      });
-      const d = await res.json().catch(() => null);
-      if (!res.ok) {
-        setImportErrors([
-          { line: 0, message: d?.error ?? `Fout ${res.status}`, raw: "" },
-        ]);
+      // D12: apiRequest + jsonRequest i.p.v. ruwe fetch.
+      const r = await apiRequest<{
+        rows: ImportRow[];
+        errors: { line: number; message: string; raw: string }[];
+        summary: Record<string, number>;
+      }>("/api/locations/import", jsonRequest("POST", { content: importText, geocodeRows: true }));
+      if (!r.ok) {
+        setImportErrors([{ line: 0, message: r.error, raw: "" }]);
         setImportRows(null);
         return;
       }
-      setImportRows(d.rows);
-      setImportErrors(d.errors ?? []);
-      setImportSummary(d.summary);
+      setImportRows(r.data.rows);
+      setImportErrors(r.data.errors ?? []);
+      setImportSummary(r.data.summary);
     } finally {
       setImportBusy(false);
     }
@@ -695,18 +678,17 @@ Tijdelijke locatie,"Stationsstraat 12, Enschede",temporary,2026-12-25T18:00:00,"
     }
     setImportBusy(true);
     try {
-      const res = await fetch("/api/locations/batch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items, skipDuplicates: true }),
-      });
-      const d = await res.json().catch(() => null);
-      if (!res.ok) {
-        setImportResult(d?.error ?? `Fout ${res.status}`);
+      // D12: apiRequest + jsonRequest i.p.v. ruwe fetch.
+      const r = await apiRequest<{ created: number; duplicates: number }>(
+        "/api/locations/batch",
+        jsonRequest("POST", { items, skipDuplicates: true })
+      );
+      if (!r.ok) {
+        setImportResult(r.error);
         return;
       }
       setImportResult(
-        `Import afgerond: ${d.created} locaties aangemaakt, ${d.duplicates} duplicaten overgeslagen.`
+        `Import afgerond: ${r.data.created} locaties aangemaakt, ${r.data.duplicates} duplicaten overgeslagen.`
       );
       void loadLocations();
       void loadAll();
