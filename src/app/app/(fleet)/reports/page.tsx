@@ -3,6 +3,7 @@
 // Rapporten-pagina — professioneel exportcentrum
 // Datum-presets, rapportkeuze met statistieken, datavoorbeeld en CSV-export.
 import { useCallback, useEffect, useState } from "react";
+import { apiRequest } from "@/lib/http";
 import { ErrorBanner } from "@/components/ui";
 
 type ReportType = {
@@ -85,17 +86,14 @@ export default function ReportsPage() {
       const params = new URLSearchParams({ type, format: "json" });
       if (from) params.set("from", from);
       if (to) params.set("to", to);
-      const res = await fetch(`/api/reports?${params}`);
-      if (!res.ok) {
-        const d = await res.json().catch(() => null);
-        setError(d?.error ?? `Fout ${res.status}`);
+      // D12: apiRequest i.p.v. ruwe fetch + json + fout-extractie.
+      const r = await apiRequest<Preview>(`/api/reports?${params}`);
+      if (!r.ok) {
+        setError(r.error);
         setPreview(null);
         return;
       }
-      setPreview(await res.json());
-    } catch {
-      setError("Netwerkfout");
-      setPreview(null);
+      setPreview(r.data);
     } finally {
       setLoading(false);
     }
