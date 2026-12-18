@@ -151,6 +151,7 @@ model User {
   notifications Notification[]
   notificationPreference NotificationPreference?
   reportSchedules ReportSchedule[]
+  fuelEntriesCreated FuelEntry[]
   personsDeleted Person[]    @relation("PersonDeletedBy")
   uploadedDocuments Document[] @relation("DocumentUploadedBy")
   savedHistoryViews SavedHistoryView[]
@@ -287,6 +288,7 @@ model IngestSource {
   vehicleCategories VehicleCategory[]
   trackerCategories TrackerSourceCategory[]
   maintenanceSchedules MaintenanceSchedule[]
+  fuelEntries FuelEntry[]
 
   @@index([ownerUserId])
   @@index([vehicleGroup])
@@ -865,6 +867,33 @@ model ReportSchedule {
   @@map("report_schedules")
 }
 
+// ─── Brandstof (feature 4.4) ────────────────────────────
+
+/// Tankbeurt (handmatig spoor) — basis voor verbruik per 100 km en
+/// brandstofkosten per periode.
+model FuelEntry {
+  id         String   @id @default(uuid()) @db.Uuid
+  vehicleId  String   @map("vehicle_id") @db.Uuid
+  /// Getankte liters
+  liters     Float
+  /// Totale kosten in euro's (null = onbekend)
+  price      Float?
+  /// Km-stand bij het tanken
+  km         Float
+  /// Tijdstip van de tankbeurt
+  at         DateTime
+  note       String?
+  createdBy  String   @map("created_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  vehicle IngestSource @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  creator User         @relation(fields: [createdBy], references: [id])
+
+  @@index([vehicleId, at])
+  @@map("fuel_entries")
+}
+
 // ─── Notifications ──────────────────────────────────────
 
 model Notification {
@@ -942,6 +971,11 @@ model Settings {
   /// Escalatie: critical-events die na X minuten nog niet erkend zijn →
   /// webhook naar het meldsysteem. 0 = uit.
   escalationMinutes  Int     @default(15) @map("escalation_minutes")
+
+  // ── Brandstof (feature 4.4) ──
+  /// IO-ID van het brandstofniveau-element in ioData (FMC920 AIN/IO);
+  /// null = brandstof-IO niet geconfigureerd (monitor uit).
+  fuelIoId           Int?    @map("fuel_io_id")
 
   updatedAt DateTime @updatedAt @map("updated_at")
 
