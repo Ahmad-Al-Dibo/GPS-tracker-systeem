@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth, requireAdmin } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
-import { deviceConnectionState, sourceTrackingState, liveSpeedKmh, lastKnownSpeedKmh } from "@/lib/tracking-state";
+import { deviceConnectionState, sourceTrackingState, liveSpeedKmh, lastKnownSpeedKmh, connectionStateLabel } from "@/lib/tracking-state";
 import { z } from "zod";
 
 const vehicleUpdateSchema = z.object({
@@ -88,7 +88,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
         model: d.model,
         status: d.status,
         trackingState,
-        connectionState: trackingState === "unknown" ? "never_connected" : trackingState,
+        connectionState: connectionStateLabel(trackingState),
         lastSeenAt: d.lastSeenAt?.toISOString() ?? null,
         lastFixAt: d.lastFixAt?.toISOString() ?? null,
       };

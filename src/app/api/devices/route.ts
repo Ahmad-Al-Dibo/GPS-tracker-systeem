@@ -3,7 +3,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth, findOwnedVehicle } from "@/lib/api-helpers";
-import { deviceConnectionState, liveSpeedKmh, lastKnownSpeedKmh } from "@/lib/tracking-state";
+import {
+  deviceConnectionState,
+  liveSpeedKmh,
+  lastKnownSpeedKmh,
+  connectionStateLabel,
+} from "@/lib/tracking-state";
 import { z } from "zod";
 
 const deviceCreateSchema = z
@@ -66,7 +71,7 @@ export async function GET() {
         status: d.status,
         // trackingState = centrale staat; connectionState = legacy-label (UI)
         trackingState,
-        connectionState: trackingState === "unknown" ? "never_connected" : trackingState,
+        connectionState: connectionStateLabel(trackingState),
         authorizedAt: d.authorizedAt?.toISOString() ?? null,
         vehicleId: d.vehicleId,
         vehicleName: d.vehicle ? (d.vehicle.displayName ?? d.vehicle.name) : null,

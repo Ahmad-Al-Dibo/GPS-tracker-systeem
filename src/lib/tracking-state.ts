@@ -76,6 +76,15 @@ export function legacyStatusLabel(state: TrackingState): "fresh" | "stale" | "no
   return "stale"; // stale én offline gedragen zich voor de UI als "niet vers"
 }
 
+/** Verbindingslabel voor API-contracten: "unknown" → "never_connected"
+ * (D14-fix: deze mapping stond gekopieerd in /api/devices en
+ * /api/vehicles/[id]). */
+export function connectionStateLabel(
+  state: DeviceConnState
+): DeviceConnState | "never_connected" {
+  return state === "unknown" ? "never_connected" : state;
+}
+
 // ─── Signaalstatus (dashboard) ─────────────────────────────────────────────
 // Vier Nederlandse statuslabels voor het dashboard; single source of truth
 // zodat API en UI nooit van elkaar afwijken.
