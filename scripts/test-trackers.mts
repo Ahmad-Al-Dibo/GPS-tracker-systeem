@@ -9,17 +9,11 @@
  *
  * Run: npm run test:trackers   (server moet draaien; .env wordt zelf gelezen)
  */
-import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
+import { loadEnv } from "./lib/env.mjs";
 
-try {
-  const env = readFileSync(new URL("../.env", import.meta.url), "utf8");
-  for (const line of env.split(/\r?\n/)) {
-    const m = line.match(/^([A-Z_]+)="?(.*?)"?\s*$/);
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
-  }
-} catch {}
+loadEnv(); // gedeelde .env-lader (D20)
 
 const BASE = process.env.TEST_BASE_URL ?? "http://localhost:3000";
 const prisma = new PrismaClient();

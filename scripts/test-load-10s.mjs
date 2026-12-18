@@ -2,17 +2,11 @@
 // (moving-interval conform projectbesluit). Echt uitgevoerd: 70 devices sturen
 // gedurende 60s elk 10s een record (6 rondes x 70 = 420 records).
 // Meet: ACK-scores, latentie per ronde, DB-groei, geheugen-belasting serverzijde.
-import { readFileSync } from "node:fs";
 import net from "node:net";
 import { PrismaClient } from "@prisma/client";
 import { crc16 } from "../teltonika/crc16.mjs";
-try {
-  const env = readFileSync(new URL("../.env", import.meta.url), "utf8");
-  for (const line of env.split(/\r?\n/)) {
-    const m = line.match(/^([A-Z_]+)="?(.*?)"?\s*$/);
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
-  }
-} catch {}
+import { loadEnv } from "./lib/env.mjs";
+loadEnv(); // gedeelde .env-lader (D20)
 
 const WEB = "http://localhost:3000";
 const TCP_PORT = Number(process.env.GPS_TCP_PORT ?? 5027);

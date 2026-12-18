@@ -2,17 +2,11 @@
 // user B mag NIET bij de devices/voertuigen/bronnen van admin kunnen.
 // Draai tegen een lopende dev-server (localhost:3000). Maakt eigen testdata
 // en ruimt die weer op.
-import { readFileSync } from "node:fs";
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { loadEnv } from "./lib/env.mjs";
 
-try {
-  const env = readFileSync(new URL("../.env", import.meta.url), "utf8");
-  for (const line of env.split(/\r?\n/)) {
-    const m = line.match(/^([A-Z_]+)="?(.*?)"?\s*$/);
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
-  }
-} catch {}
+loadEnv(); // gedeelde .env-lader (D20)
 
 const BASE = "http://localhost:3000";
 const prisma = new PrismaClient();

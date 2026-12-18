@@ -3,16 +3,10 @@
 // Maakt een eigen fixture-tracker aan (bron-rij) zodat de test niet afhangt
 // van de ambient DB-state, en ruimt die achteraf weer op.
 import { chromium } from "playwright";
-import { readFileSync } from "node:fs";
 import { PrismaClient } from "@prisma/client";
+import { loadEnv } from "./lib/env.mjs";
 
-try {
-  const env = readFileSync(new URL("../.env", import.meta.url), "utf8");
-  for (const line of env.split(/\r?\n/)) {
-    const m = line.match(/^([A-Z_]+)="?(.*?)"?\s*$/);
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
-  }
-} catch {}
+loadEnv(); // gedeelde .env-lader (D20)
 
 const BASE = process.env.TEST_BASE_URL ?? "http://localhost:3000";
 const prisma = new PrismaClient();

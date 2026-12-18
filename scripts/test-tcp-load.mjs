@@ -4,17 +4,11 @@
 //  C. Disconnect + reconnect (herverbinden werkt, dubbele sessie wordt geschopt)
 //  D. TCP-replay van identiek frame -> geen dubbele punten, ACK telt mee
 //  E. Online/offline-overgangen via tracking-state (lastSeenAt manipulatie)
-import { readFileSync } from "node:fs";
 import net from "node:net";
 import { PrismaClient } from "@prisma/client";
 import { crc16 } from "../teltonika/crc16.mjs";
-try {
-  const env = readFileSync(new URL("../.env", import.meta.url), "utf8");
-  for (const line of env.split(/\r?\n/)) {
-    const m = line.match(/^([A-Z_]+)="?(.*?)"?\s*$/);
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
-  }
-} catch {}
+import { loadEnv } from "./lib/env.mjs";
+loadEnv(); // gedeelde .env-lader (D20)
 
 const WEB = "http://localhost:3000";
 const TCP_HOST = "127.0.0.1";
