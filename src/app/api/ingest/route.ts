@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { ingestLocationSchema } from "@/lib/validation";
 import { validateApiKey } from "@/lib/api-keys";
-import { processIngest } from "@/lib/rules/events";
+import { publishIngestSideEffects } from "@/lib/ingest-effects";
 import { createRateLimiter } from "@/lib/rate-limit";
 import {
   hashTrackerKey,
@@ -159,53 +159,18 @@ async function trackerIngest(req: NextRequest, trackerKey: string) {
       await prisma.ingestSource.update({ where: { id: source.id }, data: positionData });
     }
 
-    // Regel-evaluatie (fire-and-forget) — zelfde pad als legacy/hardware.
-    if (!source.deletedAt) {
-      // B3-consistentie: ook hier de NET opgeslagen waarden meegaven (speed).
-      const refreshed = {
-        ...source,
+    // Gedeelde side-effects (D7): regels + SSE + geofence in één implementatie.
+    await publishIngestSideEffects({
+      prev: source,
+      next: {
         latitude: d.latitude,
         longitude: d.longitude,
-        speedMps: d.speedMps ?? source.speedMps,
+        speedMps: d.speedMps ?? null,
         sampledAt,
         receivedAt,
-      };
-      processIngest(refreshed).catch((err) => {
-        console.error("Rule evaluation failed:", err);
-      });
-
-      // Real-time: meld de nieuwe positie aan verbonden browsers (SSE).
-      const { publishVehiclePosition } = await import("@/lib/realtime");
-      const { computeSignalStatus, signalStatusLabel } = await import("@/lib/tracking-state");
-      const trackingState = computeSignalStatus({ lastDataAt: receivedAt, hasFix: true });
-      publishVehiclePosition({
-        type: "vehicle-position",
-        vehicleId: source.id,
-        latitude: d.latitude,
-        longitude: d.longitude,
-        speedKmh: d.speedMps != null ? Math.round(d.speedMps * 3.6 * 10) / 10 : null,
-        moving: trackingState === "recent" && (d.speedMps ?? 0) >= 1,
-        status: trackingState,
-        statusLabel: signalStatusLabel(trackingState),
-        sampledAt: sampledAt.toISOString(),
-        receivedAt: receivedAt.toISOString(),
-        heading: d.heading ?? source.lastHeading ?? null,
-        ownerUserId: source.ownerUserId,
-      });
-
-      // Geofence-overgangen → notificatie (fire-and-forget); `source` is vóór
-      // de update opgehaald = vorige positie.
-      const { checkGeofenceTransitions } = await import("@/lib/geofence-notify");
-      void checkGeofenceTransitions({
-        vehicleName: source.displayName ?? source.name,
-        ownerUserId: source.ownerUserId,
-        prev:
-          source.latitude != null && source.longitude != null
-            ? { latitude: source.latitude, longitude: source.longitude }
-            : null,
-        next: { latitude: d.latitude, longitude: d.longitude },
-      }).catch(() => {});
-    }
+        heading: d.heading,
+      },
+    });
 
     return NextResponse.json({
       accepted: true,
@@ -439,46 +404,21 @@ export async function POST(req: NextRequest) {
       // Afstandberekening mag ingest niet blokkeren
     }
 
-    // Rule-evaluatie + event-detectie (fire-and-forget; blokkeert ingest niet)
-    // Soft delete: voor verwijderde voertuigen geen regel-events/meldingen —
-    // posities worden wel bijgehouden zodat de GPS-geschiedenis bewaard blijft.
-    if (!source.deletedAt) {
-      processIngest(source).catch((err) => {
-        console.error("Rule evaluation failed:", err);
-      });
-
-      // Real-time: meld de nieuwe positie aan verbonden browsers (SSE).
-      const { publishVehiclePosition } = await import("@/lib/realtime");
-      const { computeSignalStatus, signalStatusLabel } = await import("@/lib/tracking-state");
-      const trackingState = computeSignalStatus({ lastDataAt: receivedAt, hasFix: true });
-      publishVehiclePosition({
-        type: "vehicle-position",
-        vehicleId: source.id,
+    // Gedeelde side-effects (D7): regels + SSE + geofence in één implementatie.
+    // `existing` is de rij vóór de upsert (prev-positie voor geofence-overgangen);
+    // bij create is er geen vorige positie → prev valt terug op `source` (dan
+    // is prev == next en meldt geofence-notify niets, zoals voorheen).
+    await publishIngestSideEffects({
+      prev: existing ?? source,
+      next: {
         latitude: d.latitude,
         longitude: d.longitude,
-        speedKmh: d.speedMps != null ? Math.round(d.speedMps * 3.6 * 10) / 10 : null,
-        moving: trackingState === "recent" && (d.speedMps ?? 0) >= 1,
-        status: trackingState,
-        statusLabel: signalStatusLabel(trackingState),
-        sampledAt: sampledAt.toISOString(),
-        receivedAt: receivedAt.toISOString(),
-        heading: d.heading ?? source.lastHeading ?? null,
-        ownerUserId: source.ownerUserId,
-      });
-
-      // Geofence-overgangen → notificatie (fire-and-forget); vorige positie
-      // komt uit de upsert-eenheid `existing` (vóór de update).
-      const { checkGeofenceTransitions } = await import("@/lib/geofence-notify");
-      void checkGeofenceTransitions({
-        vehicleName: source.displayName ?? source.name,
-        ownerUserId: source.ownerUserId,
-        prev:
-          existing && existing.latitude != null && existing.longitude != null
-            ? { latitude: existing.latitude, longitude: existing.longitude }
-            : null,
-        next: { latitude: d.latitude, longitude: d.longitude },
-      }).catch(() => {});
-    }
+        speedMps: d.speedMps ?? null,
+        sampledAt,
+        receivedAt,
+        heading: d.heading,
+      },
+    });
 
     return NextResponse.json({
       accepted: true,

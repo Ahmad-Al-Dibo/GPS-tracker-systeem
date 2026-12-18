@@ -10,6 +10,7 @@ import { prisma } from "@/lib/db";
 import { logger, correlationId, logRequest } from "@/lib/logger";
 import { z } from "zod";
 import { findOrCreateHardwareTracker } from "@/lib/tracker-identity";
+import { publishIngestSideEffects } from "@/lib/ingest-effects";
 import { createRateLimiter } from "@/lib/rate-limit";
 
 // Bescherming tegen onbeperkt auto-registreren via de publieke TCP-poort:
@@ -361,61 +362,19 @@ export async function POST(req: NextRequest) {
       await positionOnly();
     }
 
-    if (!vehicle.deletedAt) {
-      const { processIngest } = await import("@/lib/rules/events");
-      // B3-fix: evalueer regels op de NET opgeslagen positie. `vehicle` is
-      // vóór de ingestSource.update opgehaald; zonder verversing rekenen
-      // snelheids-/age-regels met het vorige frame (het tracker-pad geeft
-      // wél een refreshed-object mee).
-      const refreshed = {
-        ...vehicle,
+    // Gedeelde side-effects (D7): regels + SSE + geofence in één implementatie
+    // (prev = `vehicle`, opgehaald vóór de update).
+    await publishIngestSideEffects({
+      prev: vehicle,
+      next: {
         latitude: newest.latitude,
         longitude: newest.longitude,
-        speedMps: speedMps ?? vehicle.speedMps,
+        speedMps,
         sampledAt,
         receivedAt,
-      };
-      processIngest(refreshed).catch((err) => {
-        console.error("Rule evaluation failed:", err);
-      });
-    }
-
-    // Real-time: meld de nieuwe positie aan verbonden browsers (SSE).
-    // Afgeleide velden (status/moving) met dezelfde logica als /api/vehicles.
-    if (!vehicle.deletedAt) {
-      const { publishVehiclePosition } = await import("@/lib/realtime");
-      const { computeSignalStatus, signalStatusLabel } = await import("@/lib/tracking-state");
-      const trackingState = computeSignalStatus({ lastDataAt: receivedAt, hasFix: true });
-      publishVehiclePosition({
-        type: "vehicle-position",
-        vehicleId: vehicle.id,
-        latitude: newest.latitude,
-        longitude: newest.longitude,
-        speedKmh: speedMps != null ? Math.round(speedMps * 3.6 * 10) / 10 : null,
-        moving: trackingState === "recent" && (speedMps ?? 0) >= 1,
-        status: trackingState,
-        statusLabel: signalStatusLabel(trackingState),
-        sampledAt: sampledAt.toISOString(),
-        receivedAt: receivedAt.toISOString(),
         heading: sourceHeading,
-        ownerUserId: vehicle.ownerUserId,
-      });
-    }
-
-    // Geofence-overgangen → notificatie met eigen meldingstekst (fire-and-forget).
-    // `vehicle` is vóór de update opgehaald: latitude/longitude = vorige positie.
-    if (!vehicle.deletedAt) {
-      const { checkGeofenceTransitions } = await import("@/lib/geofence-notify");
-      void checkGeofenceTransitions({
-        vehicleName: vehicle.displayName ?? vehicle.name,
-        ownerUserId: vehicle.ownerUserId,
-        prev:
-          vehicle.latitude != null && vehicle.longitude != null
-            ? { latitude: vehicle.latitude, longitude: vehicle.longitude }
-            : null,
-        next: { latitude: newest.latitude, longitude: newest.longitude },
-      }).catch(() => {});
-    }
+      },
+    });
   }
 
   logger.info("ingest result", {
