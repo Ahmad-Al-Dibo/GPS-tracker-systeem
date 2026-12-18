@@ -21,6 +21,7 @@ import L from "leaflet";
 import { TILE_STYLES, type TileStyle } from "@/lib/map-tiles";
 import { copyText } from "@/lib/clipboard";
 import { formatTime } from "@/lib/format";
+import { OPERATIONAL_STATUS_LABELS } from "@/lib/vehicle-status";
 
 export type { TileStyle } from "@/lib/map-tiles";
 
@@ -36,6 +37,8 @@ export type MapVehicle = {
   observedAt: string;
   /** GPS-richting in graden (0–360); null = onbekend → rol niet */
   heading: number | null;
+  /** Operationele status (feature 4.1): marker-kleur buiten dienst/onderhoud */
+  operationalStatus?: string | null;
 };
 
 export type MapZone = {
@@ -132,9 +135,22 @@ function vehicleIcon(
   showNames: boolean,
   showSpeed: boolean,
   speedKmh: number | null,
-  heading: number | null
+  heading: number | null,
+  operationalStatus?: string | null
 ): L.DivIcon {
-  const bodyColor = selected ? "#38bdf8" : moving ? "#4ade80" : "#64748b";
+  // Kleur: geselecteerd wint; daarna de operationele status (buiten dienst =
+  // grijs, onderhoud = amber, beschikbaar = blauw); dan bewegend/stilstaand.
+  const opColor =
+    operationalStatus === "afgeschreven"
+      ? "#cbd5e1"
+      : operationalStatus === "stilgezet"
+        ? "#94a3b8"
+        : operationalStatus === "onderhoud"
+          ? "#f59e0b"
+          : operationalStatus === "beschikbaar"
+            ? "#60a5fa"
+            : null;
+  const bodyColor = selected ? "#38bdf8" : opColor ?? (moving ? "#4ade80" : "#64748b");
   const size = selected ? 48 : 40;
   let labelText = "";
   if (showNames) labelText = label;
@@ -212,12 +228,13 @@ function cachedVehicleIcon(
   showNames: boolean,
   showSpeed: boolean,
   speedKmh: number | null,
-  heading: number | null
+  heading: number | null,
+  operationalStatus?: string | null
 ): L.DivIcon {
-  const key = [label, moving, selected, showNames, showSpeed, speedKmh, heading ?? -1].join("\u0000");
+  const key = [label, moving, selected, showNames, showSpeed, speedKmh, heading ?? -1, operationalStatus ?? ""].join("\u0000");
   const hit = vehicleIconCache.get(key);
   if (hit) return hit;
-  const icon = vehicleIcon(label, moving, selected, showNames, showSpeed, speedKmh, heading);
+  const icon = vehicleIcon(label, moving, selected, showNames, showSpeed, speedKmh, heading, operationalStatus);
   if (vehicleIconCache.size > 400) vehicleIconCache.clear();
   vehicleIconCache.set(key, icon);
   return icon;
@@ -1082,7 +1099,8 @@ export default function TrackingMap({
               showNames,
               showSpeed,
               v.speedKmh,
-              v.heading ?? null
+              v.heading ?? null,
+              v.operationalStatus ?? null
             )}
             eventHandlers={{
               click: (e) => {
@@ -1102,6 +1120,16 @@ export default function TrackingMap({
               <br />
               {v.speedKmh != null ? `${v.speedKmh} km/u` : "snelheid —"}
               <br />
+              {v.operationalStatus && v.operationalStatus !== "in_bedrijf" && (
+                <>
+                  <span style={{ color: "#b45309", fontWeight: 600 }}>
+                    {OPERATIONAL_STATUS_LABELS[
+                      v.operationalStatus as keyof typeof OPERATIONAL_STATUS_LABELS
+                    ] ?? v.operationalStatus}
+                  </span>
+                  <br />
+                </>
+              )}
               {formatTime(v.observedAt)}
             </Popup>
           </Marker>

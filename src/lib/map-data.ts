@@ -27,6 +27,8 @@ export type VehicleSourceRow = {
   licensePlate?: string | null;
   brand?: string | null;
   vehicleType?: string | null;
+  /** Operationele status (feature 4.1) — aanwezig op /api/vehicles */
+  operationalStatus?: string | null;
   persons?: { id: string; name: string }[];
 };
 
@@ -80,6 +82,7 @@ export function toMapVehicles(sources: VehicleSourceRow[]): MapVehicle[] {
       heading: s.heading ?? null,
       moving: s.moving,
       status: s.status,
+      operationalStatus: s.operationalStatus ?? null,
       // Valt terug op receivedAt i.p.v. "nu": een nieuwe timestamp per render
       // zou elke poll een nieuwe marker-identiteit geven en de UI laten flikkeren.
       observedAt: s.sampledAt ?? s.receivedAt ?? new Date().toISOString(),

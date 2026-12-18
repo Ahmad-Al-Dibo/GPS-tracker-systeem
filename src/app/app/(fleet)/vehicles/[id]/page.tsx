@@ -12,6 +12,10 @@ const TrackingMap = dynamic(() => import("@/components/tracking-map"), {
   loading: () => <div className="h-[260px] animate-pulse rounded-lg bg-slate-100" />,
 });
 import { ErrorBanner } from "@/components/ui";
+import {
+  OPERATIONAL_STATUSES,
+  OPERATIONAL_STATUS_LABELS,
+} from "@/lib/vehicle-status";
 import { formatDateTime } from "@/lib/format";
 
 type VehicleDetail = {
@@ -32,6 +36,8 @@ type VehicleDetail = {
   notes: string | null;
   iconEmoji: string;
   isActive: boolean;
+  operationalStatus: string;
+  operationalStatusLabel?: string | null;
   trackerSerial: string | null;
   trackerBrand: string | null;
   trackerType: string | null;
@@ -153,6 +159,31 @@ export default function VehicleDetailPage() {
     void load();
   }
 
+  /** Operationele status direct wijzigen (feature 4.1) — directe PATCH. */
+  async function changeOperationalStatus(next: string) {
+    const r = await apiRequest(
+      `/api/vehicles/${id}`,
+      jsonRequest("PATCH", { operationalStatus: next })
+    );
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    setError(null);
+    setVehicle((v) =>
+      v
+        ? {
+            ...v,
+            operationalStatus: next,
+            operationalStatusLabel:
+              OPERATIONAL_STATUS_LABELS[
+                next as keyof typeof OPERATIONAL_STATUS_LABELS
+              ] ?? next,
+          }
+        : v
+    );
+  }
+
   async function remove() {
     if (!confirm("Voertuig naar de prullenbak verplaatsen? GPS-geschiedenis blijft bewaard en je kunt herstellen.")) return;
     await apiRequest(`/api/vehicles/${id}`, { method: "DELETE" });
@@ -257,6 +288,19 @@ export default function VehicleDetailPage() {
                 <span className={`h-1.5 w-1.5 rounded-full ${isOnline ? "bg-green-500" : "bg-slate-400"}`} />
                 {isOnline ? "Active" : "Offline"}
               </span>
+              {/* Operationele status instellen (feature 4.1) */}
+              <select
+                value={vehicle.operationalStatus ?? "in_bedrijf"}
+                onChange={(e) => void changeOperationalStatus(e.target.value)}
+                aria-label="Operationele status"
+                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 focus:border-blue-500"
+              >
+                {OPERATIONAL_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {OPERATIONAL_STATUS_LABELS[s]}
+                  </option>
+                ))}
+              </select>
             </div>
             <p className="mt-1 text-sm text-slate-500">
               {vehicle.brand} {vehicle.vehicleType}

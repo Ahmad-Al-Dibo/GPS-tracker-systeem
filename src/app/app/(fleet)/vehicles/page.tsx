@@ -12,6 +12,26 @@ import {
 } from "@/components/entity-category-controls";
 import { apiRequest, jsonRequest } from "@/lib/http";
 import { useSelection } from "@/lib/use-selection";
+import {
+  OPERATIONAL_STATUSES,
+  OPERATIONAL_STATUS_LABELS,
+  OPERATIONAL_STATUS_COLORS,
+  isOperationalStatus,
+} from "@/lib/vehicle-status";
+
+/** Badge voor de operationele status (feature 4.1); toont niets voor
+ *  ontbrekende/ongeldige waarden zodat bestaande rijen schoon blijven. */
+function OperationalBadge({ status, label }: { status?: string; label?: string | null }) {
+  if (!isOperationalStatus(status)) return null;
+  return (
+    <span
+      title="Operationele status"
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${OPERATIONAL_STATUS_COLORS[status]}`}
+    >
+      {label ?? OPERATIONAL_STATUS_LABELS[status]}
+    </span>
+  );
+}
 
 type Vehicle = {
   id: string;
@@ -37,6 +57,9 @@ type Vehicle = {
   status?: string;
   statusLabel?: string | null;
   moving?: boolean;
+  // Operationele levenscyclus (feature 4.1).
+  operationalStatus?: string;
+  operationalStatusLabel?: string | null;
   categories: EntityCategory[];
   persons: { id: string; name: string }[];
 };
@@ -46,6 +69,7 @@ export default function VehiclesPage() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [search, setSearch] = useState("");
   const [categoryFilterId, setCategoryFilterId] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   // D16: gedeelde selectie-hook (deze Set-logica stond gekopieerd op de
   // personenpagina).
   const selection = useSelection();
@@ -98,6 +122,9 @@ export default function VehiclesPage() {
       (v.brand ?? "").toLowerCase().includes(search.toLowerCase())
   ).filter((v) =>
     !categoryFilterId || v.categories.some((category) => category.id === categoryFilterId)
+  ).filter((v) =>
+    // Operationele status (feature 4.1): filter in de lijst.
+    !statusFilter || v.operationalStatus === statusFilter
   );
 
   function changeCategoryFilter(id: string) {
@@ -117,13 +144,26 @@ export default function VehiclesPage() {
           <h1 className="text-xl font-bold lg:text-2xl">Voertuigen</h1>
           <p className="text-sm text-slate-500">Beheer je voertuigen</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Zoek voertuigen…"
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-blue-500 focus:ring-1 focus:ring-blue-100"
           />
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="Filter op operationele status"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+          >
+            <option value="">Alle statussen</option>
+            {OPERATIONAL_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {OPERATIONAL_STATUS_LABELS[s]}
+              </option>
+            ))}
+          </select>
           <button
             onClick={() => setShowForm(true)}
             className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
@@ -272,15 +312,18 @@ export default function VehiclesPage() {
                     ) : <span className="text-xs text-slate-300">Geen tracker</span>}
                   </td>
                   <td className="px-4 py-3">
-                    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
-                      isOnline(v)
-                        ? "bg-green-50 text-green-700" : "bg-slate-100 text-slate-500"
-                    }`}>
-                      <span className={`h-1.5 w-1.5 rounded-full ${
-                        isOnline(v) ? "bg-green-500" : "bg-slate-400"
-                      }`} />
-                      {isOnline(v) ? "Online" : "Offline"}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
+                        isOnline(v)
+                          ? "bg-green-50 text-green-700" : "bg-slate-100 text-slate-500"
+                      }`}>
+                        <span className={`h-1.5 w-1.5 rounded-full ${
+                          isOnline(v) ? "bg-green-500" : "bg-slate-400"
+                        }`} />
+                        {isOnline(v) ? "Online" : "Offline"}
+                      </span>
+                      <OperationalBadge status={v.operationalStatus} label={v.operationalStatusLabel} />
+                    </div>
                   </td>
                   <td className="hidden px-4 py-3 text-slate-500 lg:table-cell">
                     {v.persons.length > 0 ? v.persons.map((p) => p.name).join(", ") : "—"}
