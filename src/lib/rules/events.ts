@@ -7,6 +7,7 @@ import {
   type RuleEvaluation,
 } from "@/lib/rules/engine";
 import type { IngestSource } from "@prisma/client";
+import { dispatchNotification } from "@/lib/notify/dispatch";
 
 const ONGOING_COOLDOWN_MS = 5 * 60 * 1000; // Geen nieuw event voor zelfde regel binnen 5 min
 
@@ -196,7 +197,13 @@ export async function addPostEventPoints(
 async function createNotifications(
   eventId: string,
   source: IngestSource,
-  rule: { id: string; name: string; severity: string; notificationMessage?: string | null },
+  rule: {
+    id: string;
+    name: string;
+    severity: string;
+    notificationMessage?: string | null;
+    notifyChannels?: string[];
+  },
   measuredValue?: number,
   threshold?: number
 ) {
@@ -309,6 +316,32 @@ async function createNotifications(
   if (toCreate.length > 0) {
     await prisma.notification.createMany({
       data: toCreate.map((w) => ({ ...w, dedupeKey, dedupeCount: 1 })),
+    });
+  }
+
+  // ── Meldcentrale-kanalen (feature 4.6) ─────────────────────
+  // Extra kanalen uit de regel (notifyChannels); critical krijgt altijd
+  // direct een e-mail erbij (escalatie naar webhook volgt in de dispatch-job
+  // als het event X minuten niet erkend wordt).
+  const extra = (rule.notifyChannels ?? ["in_app"]).filter(
+    (c): c is "email" | "webhook" => c === "email" || c === "webhook"
+  );
+  if (ruleSeverity === "critical" && !extra.includes("email")) extra.push("email");
+  if (extra.length > 0) {
+    await dispatchNotification({
+      title: `${rule.name}: ${vehicleName}${valueStr}`,
+      body,
+      severity: ruleSeverity as "info" | "warning" | "critical",
+      userIds: wanted.map((w) => w.userId),
+      channels: extra,
+      eventId,
+      dedupeKey,
+      meta: {
+        rule: rule.name,
+        vehicle: vehicleName,
+        vehicleId: source.id,
+        kind: "rule_violation",
+      },
     });
   }
 }
