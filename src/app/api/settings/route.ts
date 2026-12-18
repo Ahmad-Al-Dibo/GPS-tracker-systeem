@@ -23,6 +23,8 @@ const settingsUpdateSchema = z
     webhookUrl: z.string().max(500).nullable(),
     webhookSecret: z.string().max(200).nullable(),
     escalationMinutes: z.number().int().min(0).max(1440),
+    // Brandstof-IO (feature 4.4)
+    fuelIoId: z.number().int().min(0).max(65535).nullable(),
   })
   .partial()
   .refine((d) => Object.keys(d).length > 0, { message: "Geen wijzigingen opgegeven" });

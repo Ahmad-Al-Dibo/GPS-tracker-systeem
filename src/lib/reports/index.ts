@@ -26,6 +26,7 @@ export const REPORT_TYPES = [
   "availability",
   "distances",
   "tasks",
+  "fuel",
 ] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 
@@ -251,6 +252,43 @@ export async function buildReport(
               : "nee",
           AangemaaktOp: t.createdAt.toISOString(),
           AfgerondOp: t.completedAt?.toISOString() ?? "",
+        }));
+      },
+    },
+
+    // 6. Brandstof (feature 4.4)
+    fuel: {
+      title: "Brandstof & verbruik",
+      columns: [
+        "Voertuig",
+        "Datum",
+        "Liters",
+        "Prijs",
+        "KmStand",
+        "Notitie",
+        "IngevoerdDoor",
+      ],
+      build: async () => {
+        const entries = await prisma.fuelEntry.findMany({
+          where: {
+            ...dateFilter("at"),
+            vehicle: { deletedAt: null, ...ownerFilter },
+          },
+          include: {
+            vehicle: { select: { name: true, displayName: true } },
+            creator: { select: { username: true } },
+          },
+          orderBy: { at: "desc" },
+          take: REPORT_FETCH_CAP,
+        });
+        return entries.map((e) => ({
+          Voertuig: e.vehicle.displayName ?? e.vehicle.name,
+          Datum: e.at.toISOString(),
+          Liters: e.liters,
+          Prijs: e.price != null ? e.price.toFixed(2) : "",
+          KmStand: e.km,
+          Notitie: e.note ?? "",
+          IngevoerdDoor: e.creator.username,
         }));
       },
     },
