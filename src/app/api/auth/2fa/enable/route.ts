@@ -2,7 +2,7 @@
 // wordt2FA actief en krijgt de gebruiker één keer zijn backup-codes
 // (elk werkt precies een keer als de telefoon kwijt is).
 import { NextRequest, NextResponse } from "next/server";
-import { getAuth } from "@/lib/auth-session";
+import { requireAuth } from "@/lib/api-helpers";
 import { prisma } from "@/lib/db";
 import { verifyTotp, generateBackupCodes } from "@/lib/two-fa";
 import { logger } from "@/lib/logger";
@@ -15,8 +15,9 @@ import { clientIp } from "@/lib/client-ip";
 const limiter = createRateLimiter(60 * 60_000);
 
 export async function POST(req: NextRequest) {
-  const auth = await getAuth();
-  if (!auth) return NextResponse.json({ error: "Niet ingelogd" }, { status: 401 });
+  // D18: gedeelde guard i.p.v. losse getAuth()+401 (zelfde bericht/status).
+  const { auth, res } = await requireAuth();
+  if (res) return res;
 
   const ip = clientIp(req);
   if (limiter.isLimited(`2fa-enable:${ip}`, 10)) {

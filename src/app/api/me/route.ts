@@ -1,11 +1,10 @@
 // GET /api/me — huidige gebruiker
 import { NextResponse } from "next/server";
-import { getAuth } from "@/lib/auth-session";
+import { requireAuth } from "@/lib/api-helpers";
 
 export async function GET() {
-  const auth = await getAuth();
-  if (!auth) {
-    return NextResponse.json({ error: "Niet ingelogd" }, { status: 401 });
-  }
-  return NextResponse.json(auth.user);
+  // D18: gedeelde guard i.p.v. losse getAuth()+401 (zelfde bericht/status).
+  const { auth, res } = await requireAuth();
+  if (res) return res;
+  return NextResponse.json(auth!.user);
 }

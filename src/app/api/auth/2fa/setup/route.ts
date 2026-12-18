@@ -4,15 +4,16 @@
 // zodat een nooit-bevestigde setup een account nooit buitensluit.
 import { NextResponse } from "next/server";
 import QRCode from "qrcode";
-import { getAuth } from "@/lib/auth-session";
+import { requireAuth } from "@/lib/api-helpers";
 import { prisma } from "@/lib/db";
 import { generateTotpSecret, otpauthURI } from "@/lib/two-fa";
 import { logger } from "@/lib/logger";
 import { logAudit } from "@/lib/audit";
 
 export async function POST() {
-  const auth = await getAuth();
-  if (!auth) return NextResponse.json({ error: "Niet ingelogd" }, { status: 401 });
+  // D18: gedeelde guard i.p.v. losse getAuth()+401 (zelfde bericht/status).
+  const { auth, res } = await requireAuth();
+  if (res) return res;
 
   const user = await prisma.user.findUnique({
     where: { id: auth.user.id },
