@@ -1,0 +1,27 @@
+name: CI
+
+# Minimale CI (audit T4): statische checks + de enige zelfstandige
+# protocoltest (draait een eigen TCP-listener met stub-ingest — geen DB,
+# geen server nodig). De overige tests hebben een draaiende dev-server +
+# PostgreSQL nodig en draaien lokaal (zie docs/STATUS.md).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx prisma validate
+      - run: npm run lint
+      - run: npm run typecheck
+      - name: TCP-protocoltest (zelfstandig)
+        run: npm run test:tcp-protocol
