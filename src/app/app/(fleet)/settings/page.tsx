@@ -13,6 +13,10 @@ type Settings = {
   pointRetentionDays: number;
   notifyInApp: boolean;
   orgName: string;
+  // Meldcentrale (feature 4.6)
+  webhookUrl: string | null;
+  webhookSecretSet?: boolean;
+  escalationMinutes: number;
 };
 
 export default function SettingsPage() {
@@ -20,6 +24,9 @@ export default function SettingsPage() {
   const [me, setMe] = useState<{ role: string } | null>(null);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Secret alleen meesturen als de beheerder iets intypt (anders zou het
+  // gewist worden — de API geeft het nooit terug).
+  const [secretInput, setSecretInput] = useState("");
   // Timer bijhouden zodat hij bij unmount wordt opgeruimd (anders setState
   // na verlaten pagina).
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -62,11 +69,14 @@ export default function SettingsPage() {
 
   async function save() {
     setError(null);
-    const r = await apiRequest("/api/settings", jsonRequest("PATCH", settings));
+    const payload: Record<string, unknown> = { ...settings };
+    if (secretInput) payload.webhookSecret = secretInput;
+    const r = await apiRequest("/api/settings", jsonRequest("PATCH", payload));
     if (!r.ok) {
       setError(r.error);
       return;
     }
+    setSecretInput("");
     setSaved(true);
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
     savedTimerRef.current = setTimeout(() => setSaved(false), 2000);
@@ -171,7 +181,57 @@ export default function SettingsPage() {
             />
             In-app notificaties
           </label>
+          <label className="text-sm">
+            Escalatie critical → webhook (min)
+            <input
+              type="number"
+              min={0}
+              max={1440}
+              value={settings.escalationMinutes ?? 15}
+              onChange={(e) =>
+                setSettings({ ...settings, escalationMinutes: Number(e.target.value) })
+              }
+              disabled={!isAdmin}
+              title="Critical events die na X minuten niet erkend worden, gaan naar de webhook. 0 = uit."
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50"
+            />
+          </label>
+          <label className="text-sm sm:col-span-2">
+            Webhook-URL (meldcentrale)
+            <input
+              value={settings.webhookUrl ?? ""}
+              onChange={(e) =>
+                setSettings({ ...settings, webhookUrl: e.target.value || null })
+              }
+              disabled={!isAdmin}
+              placeholder="https://meldsysteem.example.com/hook"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50"
+            />
+          </label>
+          <label className="text-sm sm:col-span-2">
+            Webhook-secret (HMAC-handtekening)
+            <input
+              type="password"
+              value={secretInput}
+              onChange={(e) => setSecretInput(e.target.value)}
+              disabled={!isAdmin}
+              placeholder={
+                settings.webhookSecretSet
+                  ? "•••••••• (ingesteld — laat leeg om te behouden)"
+                  : "Nog niet ingesteld"
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50"
+            />
+          </label>
         </div>
+
+        <p className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">
+          Meldcentrale: e-mail via SMTP configureer je server-side in{" "}
+          <code className="rounded bg-slate-200 px-1">.env</code> (SMTP_HOST,
+          SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM); webhook en escalatie
+          lopen via deze pagina. Verzendingen zijn te volgen onder{" "}
+          <code className="rounded bg-slate-200 px-1">/api/notifications/deliveries</code>.
+        </p>
 
         {isAdmin && (
           <div className="mt-6 flex items-center gap-3">

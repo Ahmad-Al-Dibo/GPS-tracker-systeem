@@ -21,6 +21,7 @@ type Rule = {
   logic: string;
   severity: string;
   notificationMessage: string | null;
+  notifyChannels?: string[];
   thresholdValue: number | null;
   timezone: string;
   weekdays: number[];
@@ -132,6 +133,7 @@ export default function RulesPage() {
     weekdays: number[];
     timeFrom: string;
     timeTo: string;
+    channels: string[];
   }>({
     name: "",
     description: "",
@@ -144,6 +146,7 @@ export default function RulesPage() {
     weekdays: ALL_DAYS,
     timeFrom: "08:00",
     timeTo: "18:00",
+    channels: ["in_app"],
   });
 
   const load = useCallback(async () => {
@@ -207,6 +210,8 @@ export default function RulesPage() {
       thresholdValue: form.thresholdValue,
       logic: "single",
       notificationMessage: form.notificationMessage.trim() || null,
+      // Meldcentrale-kanalen (4.6): minstens in_app.
+      notifyChannels: form.channels.length > 0 ? form.channels : ["in_app"],
       ...schedule,
       conditions: form.conditions.filter((c) => c.field && c.operator),
     };
@@ -258,6 +263,10 @@ export default function RulesPage() {
       weekdays: sched.days,
       timeFrom: sched.timeFrom || "08:00",
       timeTo: sched.timeTo || "18:00",
+      channels: [
+        "in_app",
+        ...(rule.notifyChannels ?? []).filter((c) => c !== "in_app"),
+      ],
     });
     setShowForm(true);
     setError(null);
@@ -297,6 +306,7 @@ export default function RulesPage() {
                 weekdays: ALL_DAYS,
                 timeFrom: "08:00",
                 timeTo: "18:00",
+                channels: ["in_app"],
               });
               setError(null);
               setShowForm(true);
@@ -366,6 +376,63 @@ export default function RulesPage() {
           <p className="mt-1 text-xs text-slate-400">
             Leeg = standaardbericht. Voorbeeld: &quot;{`{vehicle}`} rijdt te snel — direct ingrijpen&quot;
           </p>
+
+          {/* Meldcentrale-kanalen (feature 4.6) */}
+          <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="mb-2 text-xs font-semibold text-slate-600">
+              Waarheen meldingen bij overtreding
+            </p>
+            <div className="flex flex-wrap gap-4">
+              <label className="flex items-center gap-1.5 text-sm" title="Altijd aan">
+                <input
+                  type="checkbox"
+                  checked
+                  disabled
+                  className="h-4 w-4 accent-sky-500"
+                />
+                In-app
+              </label>
+              <label className="flex items-center gap-1.5 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.channels.includes("email")}
+                  onChange={() => {
+                    const has = form.channels.includes("email");
+                    setForm({
+                      ...form,
+                      channels: has
+                        ? form.channels.filter((c) => c !== "email")
+                        : [...form.channels, "email"],
+                    });
+                  }}
+                  className="h-4 w-4 accent-sky-500"
+                />
+                E-mail
+              </label>
+              <label className="flex items-center gap-1.5 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.channels.includes("webhook")}
+                  onChange={() => {
+                    const has = form.channels.includes("webhook");
+                    setForm({
+                      ...form,
+                      channels: has
+                        ? form.channels.filter((c) => c !== "webhook")
+                        : [...form.channels, "webhook"],
+                    });
+                  }}
+                  className="h-4 w-4 accent-sky-500"
+                />
+                Webhook
+              </label>
+            </div>
+            <p className="mt-2 text-xs text-slate-400">
+              E-mail vereist SMTP in <code className="rounded bg-slate-200 px-1">.env</code>,
+              webhook de URL op de Instellingen-pagina. Kritieke regels sturen
+              altijd direct een e-mail naar de admins.
+            </p>
+          </div>
 
           <h3 className="mb-2 mt-4 text-sm font-semibold">Actieve periode</h3>
           <label className="flex items-center gap-2 text-sm">
