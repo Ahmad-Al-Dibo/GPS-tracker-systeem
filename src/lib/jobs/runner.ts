@@ -6,9 +6,11 @@ import { prisma } from "@/lib/db";
 import { getDueSlots, DEFAULT_DEADLINE_SCHEDULE } from "@/lib/jobs/schedule";
 import { runDeadlineCheck } from "@/lib/jobs/deadline-check";
 import { runLocationCheck } from "@/lib/jobs/location-check";
+import { runMaintenanceCheck } from "@/lib/jobs/maintenance-check";
 
 export const JOB_DEADLINE_CHECK = "deadline-check";
 export const JOB_LOCATION_CHECK = "location-check";
+export const JOB_MAINTENANCE_CHECK = "maintenance-check";
 
 export type RunSummary = {
   processed: number;
@@ -161,6 +163,24 @@ export async function runDueJobs(opts?: {
           )
       );
     }
+  }
+
+  // ── Onderhouds-check (feature 4.2): naderend/vervallen onderhoud ──
+  // Dezelfde slots als de deadline-controle (2×/dag); de job zelf is
+  // idempotent via notifiedAt, dus meerdere uitvoeringen geven geen dubbele
+  // taken of meldingen.
+  const maintSlots = getDueSlots(JOB_MAINTENANCE_CHECK, now, schedule, timeZone, opts?.lookbackDays);
+  for (const slot of maintSlots) {
+    await executeSlot(
+      summary,
+      JOB_MAINTENANCE_CHECK,
+      slot.key,
+      () => runMaintenanceCheck(now),
+      (result) =>
+        console.log(
+          `[jobs] ${slot.key} → onderhoud (bekeken: ${result.evaluated}, nadert: ${result.soon}, vervallen: ${result.overdue}, taken: ${result.createdTasks}, gemeld: ${result.notified})`
+        )
+    );
   }
 
   return summary;
