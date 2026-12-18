@@ -55,7 +55,7 @@ async function main() {
   check(bad.status === 400, "ongeldige status bij aanmaken → 400");
 
   // ── Filter ──
-  let g = await (await fetch(`${BASE}/api/vehicles?operationalStatus=onderhoud`, { headers: H })).json();
+  const g = await (await fetch(`${BASE}/api/vehicles?operationalStatus=onderhoud`, { headers: H })).json();
   const filtered: { id: string }[] = g.vehicles ?? [];
   check(
     filtered.some((v) => v.id === v1.body.id) && !filtered.some((v) => v.id === v2.body.id),

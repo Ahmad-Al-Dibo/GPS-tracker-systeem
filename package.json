@@ -30,6 +30,7 @@
     "test:flows": "node scripts/test-flows.mjs",
     "test:notifications": "tsx scripts/test-notifications.mts",
     "test:vehicle-status": "tsx scripts/test-vehicle-status.mts",
+    "test:maintenance": "tsx scripts/test-maintenance.mts",
     "test:authz": "node scripts/test-authz.mjs",
     "test:selection": "node scripts/test-selection.mjs",
     "test:uploads": "node scripts/test-uploads.mjs",
