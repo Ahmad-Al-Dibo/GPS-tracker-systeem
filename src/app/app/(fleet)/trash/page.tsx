@@ -4,6 +4,7 @@
 // Tabs, gesorteerd op verwijderdatum (nieuwste eerst), herstellen + definitief verwijderen.
 import { useCallback, useEffect, useState } from "react";
 import { ErrorBanner } from "@/components/ui";
+import { apiRequest } from "@/lib/http";
 
 type Dependencies = {
   links?: number;
@@ -38,17 +39,16 @@ export default function TrashPage() {
   const load = useCallback(async (t: Tab) => {
     setLoading(true);
     setError(null);
+    // D12: gedeelde apiRequests i.p.v. ruwe fetch + json.
     const [res, meRes] = await Promise.all([
-      fetch(`/api/trash?type=${t}`),
-      fetch("/api/me"),
+      apiRequest<{ items: TrashItem[] }>(`/api/trash?type=${t}`),
+      apiRequest<{ role: string }>("/api/me"),
     ]);
-    if (meRes.ok) setMe(await meRes.json());
+    if (meRes.ok) setMe(meRes.data);
     if (res.ok) {
-      const d = await res.json();
-      setItems(d.items);
+      setItems(res.data.items);
     } else {
-      const d = await res.json().catch(() => null);
-      setError(d?.error ?? `Fout ${res.status}`);
+      setError(res.error);
     }
     setLoading(false);
   }, []);
@@ -63,18 +63,15 @@ export default function TrashPage() {
     setBusyId(item.id);
     setError(null);
     try {
-      const res = await fetch(
+      const r = await apiRequest(
         `/api/${isPerson ? "persons" : "vehicles"}/${item.id}/restore`,
         { method: "POST" }
       );
-      const d = await res.json().catch(() => null);
-      if (!res.ok) {
-        setError(d?.error ?? `Fout ${res.status}`);
+      if (!r.ok) {
+        setError(r.error);
         return;
       }
       void load(tab);
-    } catch {
-      setError("Netwerkfout");
     } finally {
       setBusyId(null);
     }
@@ -100,18 +97,15 @@ export default function TrashPage() {
     setBusyId(item.id);
     setError(null);
     try {
-      const res = await fetch(
+      const r = await apiRequest(
         `/api/${isPerson ? "persons" : "vehicles"}/${item.id}?permanent=true&confirm=true`,
         { method: "DELETE" }
       );
-      const d = await res.json().catch(() => null);
-      if (!res.ok) {
-        setError(d?.error ?? `Fout ${res.status}`);
+      if (!r.ok) {
+        setError(r.error);
         return;
       }
       void load(tab);
-    } catch {
-      setError("Netwerkfout");
     } finally {
       setBusyId(null);
     }
