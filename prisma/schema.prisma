@@ -355,6 +355,9 @@ model VehiclePerson {
   vehicleId String   @map("vehicle_id") @db.Uuid
   personId  String   @map("person_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at")
+  /// Vanaf-wanneer deze persoon als bestuurder geldt (feature 4.5) —
+  /// basis voor "chauffeur van deze rit"-toerekening zodra ritdetectie er is.
+  since     DateTime? @map("since")
 
   vehicle IngestSource @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
   person  Person       @relation(fields: [personId], references: [id], onDelete: Cascade)
