@@ -88,6 +88,7 @@ enum NotificationChannel {
   in_app
   email
   webhook
+  push
 }
 
 /// Status van een kanaal-verzending (dispatch-layer, feature 4.6)
@@ -150,6 +151,7 @@ model User {
   auditLogs     AuditLog[]
   notifications Notification[]
   notificationPreference NotificationPreference?
+  pushSubscriptions PushSubscription[]
   reportSchedules ReportSchedule[]
   fuelEntriesCreated FuelEntry[]
   personsDeleted Person[]    @relation("PersonDeletedBy")
@@ -945,6 +947,26 @@ model NotificationPreference {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("notification_preferences")
+}
+
+/// Browser-push subscription (feature 4.7) — Web Push via VAPID.
+model PushSubscription {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  /// Unieke endpoint van de push-service (browser-leverancier).
+  endpoint  String   @unique
+  /// ECDH-sleutel (p256dh) en auth-secret van de subscription (base64url).
+  p256dh    String
+  auth      String
+  /// Optioneel: browser/OS voor beheerweergave.
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at")
+  lastUsedAt DateTime? @map("last_used_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("push_subscriptions")
 }
 
 // ─── Settings ───────────────────────────────────────────
