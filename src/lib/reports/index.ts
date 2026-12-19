@@ -4,6 +4,7 @@
 // bouwen. De route is nu een dunne auth/format-laag om deze lib.
 import { prisma } from "@/lib/db";
 import { operationalStatusLabel } from "@/lib/vehicle-status";
+import { driverScorecards } from "@/lib/drivers";
 
 export type ReportRow = Record<string, string | number | null>;
 
@@ -27,6 +28,7 @@ export const REPORT_TYPES = [
   "distances",
   "tasks",
   "fuel",
+  "drivers",
 ] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 
@@ -289,6 +291,43 @@ export async function buildReport(
           KmStand: e.km,
           Notitie: e.note ?? "",
           IngevoerdDoor: e.creator.username,
+        }));
+      },
+    },
+
+    // 7. Chauffier-scorecards (feature 4.5)
+    drivers: {
+      title: "Chauffier-scorecards",
+      columns: [
+        "Chauffeur",
+        "Voertuigen",
+        "MeldingenTotaal",
+        "Snelheid",
+        "Geofence",
+        "Overig",
+        "TakenToegekend",
+        "TakenKlaar",
+        "TakenOverTijd",
+        "Score",
+        "FleetRang",
+      ],
+      build: async () => {
+        const cards = await driverScorecards(
+          { from: from ?? undefined, to: to ?? undefined },
+          { skipFleetRank: false }
+        );
+        return cards.map((c) => ({
+          Chauffeur: c.person.name,
+          Voertuigen: c.vehicles.map((v) => v.name).join(", "),
+          MeldingenTotaal: c.events.total,
+          Snelheid: c.events.speeding,
+          Geofence: c.events.geofence,
+          Overig: c.events.other,
+          TakenToegekend: c.tasks.assigned,
+          TakenKlaar: c.tasks.done,
+          TakenOverTijd: c.tasks.overdue,
+          Score: c.score,
+          FleetRang: c.fleetRank ? `${c.fleetRank.rank}/${c.fleetRank.total}` : "—",
         }));
       },
     },
