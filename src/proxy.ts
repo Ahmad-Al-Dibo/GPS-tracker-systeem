@@ -20,6 +20,8 @@ export async function proxy(req: NextRequest) {
     // Machine-tot-machine: eigen key-auth in de handler
     pathname === "/api/ingest" ||
     pathname.startsWith("/api/ingest/teltonika") ||
+    // Publieke API v1 (feature 4.9): X-API-Key + scope-check in de handlers
+    pathname.startsWith("/api/v1") ||
     // Mobiele app-provisioning: eigen X-API-Key-auth + rate-limit
     pathname === "/api/trackers/enroll" ||
     // Healthchecks moeten onbeantwoord blijven voor load balancers

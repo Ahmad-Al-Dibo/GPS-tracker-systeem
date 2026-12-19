@@ -8,6 +8,11 @@ export const loginSchema = z.object({
 
 export const apiKeyCreateSchema = z.object({
   label: z.string().trim().min(1).max(60).default("Default"),
+  // Scopes voor de publieke API v1 (feature 4.9); leeg = geen v1-toegang.
+  scopes: z
+    .array(z.enum(["vehicles:read", "events:read"]))
+    .max(5)
+    .default([]),
 });
 
 export const updateSourceSchema = z.object({
