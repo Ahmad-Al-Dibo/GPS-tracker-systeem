@@ -11,16 +11,24 @@ type ApiKeyRow = {
   id: string;
   keyPrefix: string;
   label: string;
+  scopes: string[];
   isActive: boolean;
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
 };
 
+/** Beschikbare v1-scopes (feature 4.9) — moet overeenkomen met lib/api-keys. */
+const V1_SCOPES: { scope: string; label: string; desc: string }[] = [
+  { scope: "vehicles:read", label: "Voertuigen uitlezen", desc: "GET /api/v1/vehicles" },
+  { scope: "events:read", label: "Events uitlezen", desc: "GET /api/v1/events" },
+];
+
 export default function ApiKeysPage() {
   const [keys, setKeys] = useState<ApiKeyRow[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [label, setLabel] = useState("");
+  const [scopes, setScopes] = useState<string[]>([]);
   const [createdKey, setCreatedKey] = useState<{ raw: string; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -64,7 +72,7 @@ export default function ApiKeysPage() {
     try {
       const r = await apiRequest<{ apiKey: string; label: string }>(
         "/api/keys",
-        jsonRequest("POST", { label: label.trim() || "Default" })
+        jsonRequest("POST", { label: label.trim() || "Default", scopes })
       );
       if (!r.ok) {
         setError(r.error);
@@ -73,6 +81,7 @@ export default function ApiKeysPage() {
       setCreatedKey({ raw: r.data.apiKey, label: r.data.label });
       setShowCreate(false);
       setLabel("");
+      setScopes([]);
       flashSuccess("API-key succesvol aangemaakt!", 4000);
       void load();
     } finally {
@@ -105,6 +114,19 @@ export default function ApiKeysPage() {
         <p className="text-sm text-slate-500">
           API-keys stellen externe systemen en integraties in staat om veilig te communiceren met je GPS-systeem.
         </p>
+        <p className="mt-1 text-xs text-slate-400">
+          Publieke API v1:{" "}
+          <a
+            href="/api/v1/openapi"
+            target="_blank"
+            rel="noreferrer"
+            className="text-blue-600 hover:underline"
+          >
+            OpenAPI-documentatie
+          </a>{" "}
+          · authenticatie via <code className="rounded bg-slate-100 px-1">X-API-Key</code>{" "}
+          op <code className="rounded bg-slate-100 px-1">/api/v1/*</code>
+        </p>
       </div>
 
       {success && (
@@ -134,6 +156,46 @@ export default function ApiKeysPage() {
               className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
             />
           </label>
+
+          {/* Scopes voor de publieke API v1 (feature 4.9) */}
+          <div className="mt-4">
+            <p className="text-sm text-slate-700">
+              Scopes voor de publieke API v1
+            </p>
+            <p className="mb-2 text-xs text-slate-400">
+              Zonder scopes kan de key alleen de interne API gebruiken; met scopes
+              ook <code className="rounded bg-slate-100 px-1">/api/v1</code> voor
+              derden.
+            </p>
+            <div className="space-y-1.5">
+              {V1_SCOPES.map((s) => (
+                <label
+                  key={s.scope}
+                  className="flex items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm hover:bg-slate-50"
+                >
+                  <input
+                    type="checkbox"
+                    checked={scopes.includes(s.scope)}
+                    onChange={() =>
+                      setScopes((prev) =>
+                        prev.includes(s.scope)
+                          ? prev.filter((x) => x !== s.scope)
+                          : [...prev, s.scope]
+                      )
+                    }
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="font-medium text-slate-800">{s.label}</span>
+                    <span className="ml-2 font-mono text-xs text-slate-400">
+                      {s.scope}
+                    </span>
+                    <span className="block text-xs text-slate-400">{s.desc}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
           <div className="mt-4 flex gap-2">
             <button onClick={createKey} disabled={creating}
               className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
@@ -198,6 +260,19 @@ export default function ApiKeysPage() {
                     <p className="truncate font-semibold text-slate-900">{k.label}</p>
                   </div>
                   <p className="mt-0.5 font-mono text-xs text-blue-600">{k.keyPrefix}</p>
+                  {k.scopes.length > 0 && (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {k.scopes.map((s) => (
+                        <span
+                          key={s}
+                          className="rounded-full bg-indigo-50 px-2 py-0.5 font-mono text-[10px] text-indigo-700"
+                          title="Scope voor de publieke API v1"
+                        >
+                          {s}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <p className="mt-1 text-xs text-slate-400">
                     Aangemaakt: {new Date(k.createdAt).toLocaleDateString()}
                     {k.lastUsedAt && ` · Laatst gebruikt: ${new Date(k.lastUsedAt).toLocaleDateString()}`}

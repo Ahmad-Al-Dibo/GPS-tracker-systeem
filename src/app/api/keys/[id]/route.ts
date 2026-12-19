@@ -17,20 +17,37 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
 
   const body = await req.json().catch(() => ({}));
-  const isActive = typeof body?.isActive === "boolean" ? body.isActive : !key.isActive;
+  // Alleen aanpassen als `isActive` expliciet meegestuurd wordt — zonder het
+  // veld blijft de huidige status staan (scopes-wijzigingen mogen een key
+  // niet stil uitzetten).
+  const isActive = typeof body?.isActive === "boolean" ? body.isActive : key.isActive;
+
+  // Scopes bijwerken (feature 4.9): alleen geldige v1-scopes toestaan.
+  const scopesUpdate: { scopes?: string[] } = {};
+  if (Array.isArray(body?.scopes)) {
+    const valid = body.scopes.filter((s: unknown): s is string =>
+      typeof s === "string" && ["vehicles:read", "events:read"].includes(s)
+    );
+    if (valid.length !== body.scopes.length) {
+      return NextResponse.json({ error: "Ongeldige scope" }, { status: 400 });
+    }
+    scopesUpdate.scopes = valid;
+  }
 
   const updated = await prisma.apiKey.update({
     where: { id },
     data: {
       isActive,
       ...(isActive ? { revokedAt: null } : { revokedAt: new Date() }),
+      ...scopesUpdate,
     },
-    select: { id: true, isActive: true, revokedAt: true },
+    select: { id: true, isActive: true, scopes: true, revokedAt: true },
   });
 
   return NextResponse.json({
     id: updated.id,
     isActive: updated.isActive,
+    scopes: updated.scopes,
     revokedAt: updated.revokedAt?.toISOString() ?? null,
   });
 }
