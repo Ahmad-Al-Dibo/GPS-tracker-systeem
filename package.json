@@ -36,6 +36,7 @@
     "test:fuel": "tsx scripts/test-fuel.mts",
     "test:drivers": "tsx scripts/test-drivers.mts",
     "test:push": "tsx scripts/test-push.mts",
+    "test:bulk-ingest": "tsx scripts/test-bulk-ingest.mts",
     "test:authz": "node scripts/test-authz.mjs",
     "test:selection": "node scripts/test-selection.mjs",
     "test:uploads": "node scripts/test-uploads.mjs",
