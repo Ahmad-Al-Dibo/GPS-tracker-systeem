@@ -31,9 +31,9 @@ const ruleUpdateSchema = z
     retentionDays: z.number().int().min(1).max(365).optional(),
     notifyInApp: z.boolean().optional(),
     notifyChannels: z
-      .array(z.enum(["in_app", "email", "webhook"]))
+      .array(z.enum(["in_app", "email", "webhook", "push"]))
       .min(1)
-      .max(3)
+      .max(4)
       .optional(),
     notificationMessage: z.string().max(300).nullable().optional(),
     createEvent: z.boolean().optional(),

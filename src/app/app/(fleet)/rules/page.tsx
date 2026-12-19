@@ -426,11 +426,29 @@ export default function RulesPage() {
                 />
                 Webhook
               </label>
+              <label className="flex items-center gap-1.5 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.channels.includes("push")}
+                  onChange={() => {
+                    const has = form.channels.includes("push");
+                    setForm({
+                      ...form,
+                      channels: has
+                        ? form.channels.filter((c) => c !== "push")
+                        : [...form.channels, "push"],
+                    });
+                  }}
+                  className="h-4 w-4 accent-sky-500"
+                />
+                Push
+              </label>
             </div>
             <p className="mt-2 text-xs text-slate-400">
-              E-mail vereist SMTP in <code className="rounded bg-slate-200 px-1">.env</code>,
-              webhook de URL op de Instellingen-pagina. Kritieke regels sturen
-              altijd direct een e-mail naar de admins.
+              E-mail vereist SMTP in{" "}
+              <code className="rounded bg-slate-200 px-1">.env</code>, webhook de
+              URL op de Instellingen-pagina en push de belknop op het apparaat.
+              Kritieke regels sturen altijd direct een e-mail naar de admins.
             </p>
           </div>
 

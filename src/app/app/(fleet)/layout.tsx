@@ -8,6 +8,7 @@ import { apiRequest, jsonRequest } from "@/lib/http";
 import ToastHost from "@/components/toast-stack";
 import ParallaxStarsBackground from "@/components/parallax-stars";
 import { Onboarding } from "@/components/onboarding";
+import PushSubscribe, { unsubscribePush } from "@/components/push-subscribe";
 
 type NavItem = { href: string; label: string; icon: string };
 
@@ -401,6 +402,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   async function logout() {
+    // Push-subscription van dit apparaat verwijderen (feature 4.7) —
+    // niet-fataal; de logout gaat altijd door.
+    await unsubscribePush();
     // D12: apiRequest vangt netfouten op — toch redirecten (zelfde gedrag).
     await apiRequest("/api/auth/logout", { method: "POST" });
     router.push("/");
@@ -509,6 +513,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <span className="text-sm font-bold">GPS Manager</span>
         </div>
         <div className="flex items-center gap-1">
+          <PushSubscribe />
           <NotificationBell />
           <button
             onClick={() => setMenuOpen(!menuOpen)}
@@ -605,6 +610,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             </div>
             <div className="flex shrink-0 items-center gap-3">
               <StreamStatus />
+              <PushSubscribe />
               <NotificationBell />
               <span className="app-avatar app-avatar-top">
                 {me?.username?.slice(0, 1).toUpperCase() ?? "?"}
