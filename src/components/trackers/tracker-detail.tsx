@@ -263,6 +263,32 @@ export default function TrackerDetailPanel({
     }
   }
 
+  // ── Uitgaande commando's (feature 4.11) ──
+  const [commandBusy, setCommandBusy] = useState<string | null>(null);
+  const [commandMsg, setCommandMsg] = useState<string | null>(null);
+
+  async function sendCommand(command: string, confirmText?: string) {
+    if (confirmText && !confirm(confirmText)) return;
+    setCommandBusy(command);
+    setCommandMsg(null);
+    try {
+      const r = await apiRequest<{ status?: string }>(
+        `/api/trackers/${trackerId}/command`,
+        jsonRequest("POST", { command })
+      );
+      if (!r.ok) {
+        setError(r.error);
+        return;
+      }
+      setError(null);
+      setCommandMsg(
+        `✓ ${command} verstuurd${r.data.status ? ` (${r.data.status})` : ""}`
+      );
+    } finally {
+      setCommandBusy(null);
+    }
+  }
+
   async function linkVehicle(vehicleId: string | null) {
     if (vehicleId && !confirm("Dit GPS-apparaat aan het gekozen voertuig koppelen?")) return;
     if (!vehicleId && !confirm("GPS-apparaat ontkoppelen van het voertuig?")) return;
@@ -396,6 +422,69 @@ export default function TrackerDetailPanel({
             )}
           </div>
         )}
+
+        {/* Uitgaande commando's (feature 4.11) — alleen verified hardware */}
+        {isAdmin &&
+          detail.verificationStatus === "verified" &&
+          detail.hardware?.imei && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+              <div className="mb-2 flex items-center justify-between">
+                <p className="text-sm font-medium text-slate-700">
+                  Uitgaande commando&apos;s naar {detail.hardware.imei}
+                </p>
+                {commandMsg && (
+                  <span className="text-xs text-emerald-600">{commandMsg}</span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => void sendCommand("get_status")}
+                  disabled={commandBusy !== null}
+                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  {commandBusy === "get_status" ? "Bezig…" : "📶 Status"}
+                </button>
+                <button
+                  onClick={() => void sendCommand("get_gps")}
+                  disabled={commandBusy !== null}
+                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  {commandBusy === "get_gps" ? "Bezig…" : "🛰️ GPS opvragen"}
+                </button>
+                <button
+                  onClick={() => void sendCommand("get_io")}
+                  disabled={commandBusy !== null}
+                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  {commandBusy === "get_io" ? "Bezig…" : "🔌 IO lezen"}
+                </button>
+                <button
+                  onClick={() => void sendCommand("dout_pulse")}
+                  disabled={commandBusy !== null}
+                  title="DOUT1 één seconde aan (bijv. deurslot-openen)"
+                  className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                >
+                  {commandBusy === "dout_pulse" ? "Bezig…" : "🔓 DOUT1-puls"}
+                </button>
+                <button
+                  onClick={() =>
+                    void sendCommand(
+                      "reboot",
+                      "Tracker herstarten? De verbinding valt even weg."
+                    )
+                  }
+                  disabled={commandBusy !== null}
+                  className="rounded-md border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
+                >
+                  {commandBusy === "reboot" ? "Bezig…" : "↻ Herstarten"}
+                </button>
+              </div>
+              <p className="mt-2 text-[11px] text-slate-400">
+                Commando&apos;s gaan via de TCP-listener als Codec12-frame; het
+                apparaat moet online zijn. Resultaat: {commandMsg ?? "wacht op apparaat-antwoord"}.
+              </p>
+            </div>
+          )}
 
         {/* Voertuigkoppeling — de kernhandeling voor een nieuw apparaat */}
         {isAdmin && isDevice && (
