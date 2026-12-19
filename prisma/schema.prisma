@@ -191,6 +191,9 @@ model ApiKey {
   keyHash     String    @unique @map("key_hash")
   keyPrefix   String    @map("key_prefix")
   label       String    @default("Default")
+  /// Scopes voor de publieke API v1 (feature 4.9), bv. ["vehicles:read"].
+  /// Leeg = geen toegang tot /api/v1.
+  scopes      String[]  @default([])
   isActive    Boolean   @default(true) @map("is_active")
   createdAt   DateTime  @default(now()) @map("created_at")
   lastUsedAt  DateTime? @map("last_used_at")
