@@ -51,6 +51,12 @@ const REPORT_TYPES: ReportType[] = [
     desc: "Tankbeurten met liters, kosten, km-stand en wie het invoerde.",
     icon: "⛽",
   },
+  {
+    type: "drivers",
+    title: "Chauffier-scorecards",
+    desc: "Meldingen, taken en gedragsscore per chauffeur met vlootvergelijking.",
+    icon: "🧑‍✈️",
+  },
 ];
 
 type Preview = {

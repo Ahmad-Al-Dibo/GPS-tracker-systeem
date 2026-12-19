@@ -109,6 +109,33 @@ export default function PersonsPage() {
   // Eén batch-query voor de avatar-foto's in de tabel.
   const photoMap = usePhotoMap("person", filtered.map((p) => p.id).join(","));
 
+  // Chauffier-scorecard (feature 4.5)
+  type ScoreCard = {
+    person: { id: string; name: string };
+    vehicles: { id: string; name: string; since: string | null }[];
+    events: { total: number; speeding: number; geofence: number; other: number };
+    tasks: { assigned: number; done: number; overdue: number; open: number };
+    distanceKm: number | null;
+    score: number;
+    breakdown: { label: string; delta: number }[];
+    fleetRank: { rank: number; total: number } | null;
+  };
+  const [scorecard, setScorecard] = useState<ScoreCard | null>(null);
+  const [scorecardBusy, setScorecardBusy] = useState(false);
+
+  async function openScorecard(p: Person) {
+    setScorecardBusy(true);
+    setScorecard(null);
+    const r = await apiRequest<ScoreCard>(`/api/persons/${p.id}/scorecard`);
+    setScorecardBusy(false);
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    setError(null);
+    setScorecard(r.data);
+  }
+
   return (
     <div className="p-4 sm:p-6">
       <div className="mb-4 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-center sm:justify-between">
@@ -205,6 +232,127 @@ export default function PersonsPage() {
         </div>
       )}
 
+      {/* Chauffier-scorecard (feature 4.5) */}
+      {(scorecard || scorecardBusy) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          onClick={() => setScorecard(null)}
+        >
+          <div
+            className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {scorecardBusy || !scorecard ? (
+              <p className="py-8 text-center text-sm text-slate-400">
+                Scorecard laden…
+              </p>
+            ) : (
+              <>
+                <div className="mb-4 flex items-start justify-between">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900">
+                      {scorecard.person.name}
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      {scorecard.vehicles.length > 0
+                        ? `Koppeling: ${scorecard.vehicles.map((v) => v.name).join(", ")}`
+                        : "Nog geen voertuig gekoppeld"}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p
+                      className={`text-3xl font-bold ${
+                        scorecard.score >= 80
+                          ? "text-emerald-600"
+                          : scorecard.score >= 50
+                            ? "text-amber-600"
+                            : "text-red-600"
+                      }`}
+                    >
+                      {scorecard.score}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      {scorecard.fleetRank
+                        ? `rang ${scorecard.fleetRank.rank} van ${scorecard.fleetRank.total}`
+                        : "score / 100"}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mb-4 grid grid-cols-3 gap-2">
+                  <div className="rounded-lg bg-slate-50 px-3 py-2">
+                    <p className="text-[11px] text-slate-400">Meldingen</p>
+                    <p className="text-sm font-semibold text-slate-800">
+                      {scorecard.events.total}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      {scorecard.events.speeding} snel ·{" "}
+                      {scorecard.events.geofence} zone · {scorecard.events.other} overig
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 px-3 py-2">
+                    <p className="text-[11px] text-slate-400">Taken klaar</p>
+                    <p className="text-sm font-semibold text-slate-800">
+                      {scorecard.tasks.done}/{scorecard.tasks.assigned}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      {scorecard.tasks.overdue} over tijd
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 px-3 py-2">
+                    <p className="text-[11px] text-slate-400">Afstand</p>
+                    <p className="text-sm font-semibold text-slate-800">
+                      {scorecard.distanceKm != null
+                        ? `${scorecard.distanceKm} km`
+                        : "—"}
+                    </p>
+                    <p className="text-[11px] text-slate-400">wacht op ritten</p>
+                  </div>
+                </div>
+
+                {scorecard.breakdown.length > 0 && (
+                  <div className="mb-4">
+                    <p className="mb-1 text-xs font-semibold text-slate-500">
+                      Score-afbreking
+                    </p>
+                    <ul className="space-y-1">
+                      {scorecard.breakdown.map((b, i) => (
+                        <li
+                          key={i}
+                          className="flex justify-between rounded-md bg-red-50 px-3 py-1.5 text-xs text-red-700"
+                        >
+                          <span>{b.label}</span>
+                          <span className="font-semibold">{b.delta}</span>
+                        </li>
+                      ))}
+                      <li className="flex justify-between px-3 py-1 text-xs text-slate-500">
+                        <span>Start</span>
+                        <span>100</span>
+                      </li>
+                    </ul>
+                  </div>
+                )}
+
+                <p className="mb-3 text-xs text-slate-400">
+                  Score = 100 − strafpunten (snelheid −5, zone −3, overig −2,
+                  taak over tijd −10, taak open −2), laagst 0. Ritten/afstand
+                  volgen met ritdetectie (4.3).
+                </p>
+
+                <div className="flex justify-end">
+                  <button
+                    onClick={() => setScorecard(null)}
+                    className="rounded-lg border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50"
+                  >
+                    Sluiten
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Lijst */}
       <div className="overflow-hidden rounded-xl border border-slate-200">
         <div className="overflow-x-auto">
@@ -290,6 +438,12 @@ export default function PersonsPage() {
                         className="text-xs text-blue-600 hover:underline"
                       >
                         Bewerken
+                      </button>
+                      <button
+                        onClick={() => void openScorecard(p)}
+                        className="text-xs text-emerald-600 hover:underline"
+                      >
+                        Scorecard
                       </button>
                       <button
                         onClick={() => void remove(p.id)}
