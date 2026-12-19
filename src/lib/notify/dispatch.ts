@@ -9,10 +9,11 @@
 // snelheid.
 import { prisma } from "@/lib/db";
 import { createTransport } from "nodemailer";
+import { sendNotification } from "web-push";
 import crypto from "node:crypto";
 import type { Prisma, Severity } from "@prisma/client";
 
-export type Channel = "in_app" | "email" | "webhook";
+export type Channel = "in_app" | "email" | "webhook" | "push";
 
 export type DispatchInput = {
   title: string;
@@ -31,6 +32,7 @@ export type DispatchResult = {
   inApp: number;
   email: number;
   webhook: number;
+  push: number;
   skipped: number;
 };
 
@@ -109,6 +111,54 @@ export async function attemptDelivery(id: string): Promise<"sent" | "failed" | "
         signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) throw new Error(`webhook antwoordde ${res.status}`);
+    } else if (d.channel === "push") {
+      // Web Push (feature 4.7): subscription van het apparaat ophalen en
+      // via VAPID versturen.
+      const sub = await prisma.pushSubscription.findUnique({
+        where: { endpoint: d.target },
+        select: { p256dh: true, auth: true },
+      });
+      if (!sub) {
+        // Subscription bestaat niet meer → afhandelen zonder retry.
+        await prisma.notificationChannelDelivery.update({
+          where: { id },
+          data: { status: "sent", attempts, lastError: "subscription bestond niet meer" },
+        });
+        return "sent";
+      }
+      if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) {
+        throw new Error("VAPID niet geconfigureerd");
+      }
+      try {
+        await sendNotification(
+          { endpoint: d.target, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+          JSON.stringify({ title: d.title, body: d.body ?? "", severity: d.severity }),
+          {
+            vapidDetails: {
+              subject: process.env.VAPID_SUBJECT ?? "mailto:admin@gps.local",
+              publicKey: process.env.VAPID_PUBLIC_KEY,
+              privateKey: process.env.VAPID_PRIVATE_KEY,
+            },
+            TTL: 3600,
+          }
+        );
+      } catch (err) {
+        // 404/410: de browser gaf de subscription op → opruimen, geen retry.
+        const statusCode = (err as { statusCode?: number }).statusCode;
+        if (statusCode === 404 || statusCode === 410) {
+          await prisma.pushSubscription.delete({ where: { endpoint: d.target } }).catch(() => undefined);
+          await prisma.notificationChannelDelivery.update({
+            where: { id },
+            data: {
+              status: "sent",
+              attempts,
+              lastError: `subscription verlopen (${statusCode}) en verwijderd`,
+            },
+          });
+          return "sent";
+        }
+        throw err;
+      }
     } else {
       throw new Error(`onbekend kanaal ${d.channel}`);
     }
@@ -144,7 +194,7 @@ export async function attemptDelivery(id: string): Promise<"sent" | "failed" | "
 export async function dispatchNotification(input: DispatchInput): Promise<DispatchResult> {
   const channels: Channel[] =
     input.channels && input.channels.length > 0 ? input.channels : ["in_app"];
-  const result: DispatchResult = { inApp: 0, email: 0, webhook: 0, skipped: 0 };
+  const result: DispatchResult = { inApp: 0, email: 0, webhook: 0, push: 0, skipped: 0 };
 
   const settings = await prisma.settings.findUnique({
     where: { orgKey: "default" },
@@ -206,7 +256,8 @@ export async function dispatchNotification(input: DispatchInput): Promise<Dispat
     });
     const status = await attemptDelivery(delivery.id);
     if (channel === "email") result.email++;
-    else result.webhook++;
+    else if (channel === "webhook") result.webhook++;
+    else if (channel === "push") result.push++;
     void status;
   };
 
@@ -228,6 +279,18 @@ export async function dispatchNotification(input: DispatchInput): Promise<Dispat
     } else {
       result.skipped++;
     }
+  }
+
+  // ── push: per apparaat-subscription van de ontvangers ──
+  if (channels.includes("push") && input.userIds.length > 0) {
+    const subs = await prisma.pushSubscription.findMany({
+      where: { userId: { in: input.userIds } },
+      select: { endpoint: true },
+    });
+    for (const s of subs) {
+      await enqueue("push", s.endpoint);
+    }
+    if (subs.length === 0) result.skipped++;
   }
 
   return result;
