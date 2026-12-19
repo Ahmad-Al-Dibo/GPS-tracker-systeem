@@ -481,6 +481,21 @@ function setupSocket(socket) {
       }
       // Frame-indeling FMC920 (FW 04.00.00): preamble(4) | length(4) | payload | crc(4).
       // Auto-detect voor varianten met 4 leidende CRC-bytes tussen length en payload.
+      // Codec12-commando-antwoord (feature 4.11): herkennen vóór de AVL-detectie,
+      // anders sloopt de "unsupported codec"-tak de verbinding.
+      if (buffer[8] === 0x0c) {
+        const frameLength = 8 + dataLength + 2 // crc16 = 2 bytes bij Codec12
+        if (buffer.length < frameLength) break // wacht op meer bytes
+        const payload = buffer.subarray(8, 8 + dataLength)
+        const crcGot = buffer.readUInt16BE(8 + dataLength)
+        if (crc16(payload) === crcGot) {
+          handleCodec12Response(imei, payload)
+        } else {
+          log('warn', 'codec12 response crc mismatch', { imei, remote })
+        }
+        buffer = buffer.subarray(frameLength)
+        continue
+      }
       let leadingCrc = -1
       const codecAt8 = buffer[8]
       if (codecAt8 === 0x08 || codecAt8 === 0x8e) leadingCrc = 0
@@ -620,6 +635,125 @@ function isLoopback(addr) {
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
 }
 
+// ── Uitgaande commando's (feature 4.11) ─────────────────────────────────────
+// Teltonika GPRS-commando's via Codec 12 over de bestaande AVL-socket:
+//   preamble(4)=0 | dataSize(4) | 0x0C | qty1(1)=1 | type(1)=0x05 |
+//   cmdSize(2) | ASCII-command | qty2(1)=1 | crc16(2)
+// Het apparaat antwoordt met type 0x06 (ok) of 0x11 (niet uitgevoerd) in
+// hetzelfde formaat — zie handleCodec12Response.
+
+/** Commando-type → ASCII (Teltonika FMC920 SMS/GPRS-commando's). */
+const COMMAND_MAP = {
+  get_status: () => 'getstatus',
+  get_gps: () => 'getgps',
+  get_io: () => 'getio',
+  reboot: () => 'cpureset',
+  dout_on: () => 'setdigout 1 1',
+  dout_off: () => 'setdigout 1 0',
+  // Puls: DOUT1 aan, na durationMs automatisch weer uit.
+  dout_pulse: () => 'setdigout 1 1',
+}
+
+/** Bouw een Codec12-commandoframe rond een ASCII-commando. */
+function buildCodec12Frame(ascii) {
+  const cmd = Buffer.from(ascii, 'ascii')
+  const data = Buffer.alloc(6 + cmd.length)
+  data.writeUInt8(0x0c, 0) // codec id: 12
+  data.writeUInt8(0x01, 1) // command quantity 1
+  data.writeUInt8(0x05, 2) // type: command
+  data.writeUInt16BE(cmd.length, 3)
+  cmd.copy(data, 5)
+  data.writeUInt8(0x01, 5 + cmd.length) // command quantity 2
+  const crc = crc16(data)
+  const frame = Buffer.alloc(8 + data.length + 2)
+  frame.writeUInt32BE(0, 0) // preamble
+  frame.writeUInt32BE(data.length, 4)
+  data.copy(frame, 8)
+  frame.writeUInt16BE(crc, 8 + data.length)
+  return frame
+}
+
+// Commando-registry (in-memory; de listener is single-node).
+const commands = new Map() // id -> {imei, type, ascii, status, ...}
+let commandCounter = 0
+
+function pruneCommands() {
+  const cutoff = Date.now() - 60 * 60_000
+  for (const [id, c] of commands) {
+    if (Date.parse(c.createdAt) < cutoff) commands.delete(id)
+  }
+  if (commands.size > 500) {
+    const ids = [...commands.keys()].slice(0, commands.size - 500)
+    for (const id of ids) commands.delete(id)
+  }
+}
+
+/**
+ * Zet een commando in de wachtrij en schrijft het direct naar de actieve
+ * socket van het apparaat. Retourneert {id, status} of {error}.
+ */
+function enqueueCommand(imei, commandType, params = {}) {
+  const make = COMMAND_MAP[commandType]
+  if (!make) return { error: `onbekend commando: ${commandType}`, status: 400 }
+  const conn = connections.get(imei)
+  if (!conn || conn.socket.destroyed || !conn.socket.writable) {
+    return { error: 'not_connected', message: 'Apparaat heeft geen actieve verbinding', status: 409 }
+  }
+  const ascii = make(params)
+  const id = `cmd-${Date.now()}-${++commandCounter}`
+  const entry = {
+    id, imei, type: commandType, ascii,
+    status: 'sent',
+    createdAt: new Date().toISOString(),
+    sentAt: new Date().toISOString(),
+    respondedAt: null,
+    response: null,
+  }
+  commands.set(id, entry)
+  pruneCommands()
+
+  writeSafe(conn.socket, buildCodec12Frame(ascii))
+  log('info', 'command sent', { imei, id, command: commandType, ascii })
+
+  // DOUT1-puls: na de duur automatisch weer uit (max 10 s).
+  if (commandType === 'dout_pulse') {
+    const ms = Math.min(Math.max(Number(params.durationMs) || 1000, 50), 10_000)
+    setTimeout(() => {
+      const c = connections.get(imei)
+      if (c && !c.socket.destroyed && c.socket.writable) {
+        writeSafe(c.socket, buildCodec12Frame('setdigout 1 0'))
+        log('info', 'dout pulse completed', { imei, ms })
+      }
+    }, ms)
+  }
+  return { id, status: entry.status, ascii }
+}
+
+/** Verwerk een binnenkomend Codec12-antwoord (0x06 ok / 0x11 niet uitgevoerd). */
+function handleCodec12Response(imei, payload) {
+  if (payload.length < 6 || payload[0] !== 0x0c) return
+  const type = payload[2]
+  const cmdSize = payload.readUInt16BE(3)
+  if (payload.length < 5 + cmdSize + 1) return
+  const ascii = payload.subarray(5, 5 + cmdSize).toString('ascii')
+
+  // Match op het meest recente commando van deze IMEI met dezelfde ASCII.
+  let match = null
+  for (const c of commands.values()) {
+    if (c.imei === imei && c.ascii === ascii && c.status === 'sent') {
+      if (!match || c.sentAt > match.sentAt) match = c
+    }
+  }
+  if (!match) {
+    log('warn', 'codec12 response without matching command', { imei, ascii, type })
+    return
+  }
+  match.status = type === 0x06 ? 'acknowledged' : 'rejected'
+  match.respondedAt = new Date().toISOString()
+  match.response = ascii
+  log('info', 'command response', { imei, id: match.id, status: match.status, type })
+}
+
 // Interne status-/health-server. Bewust GEEN openbare API: de payload bevat
 // IMEI's, posities en laatste records -> alleen toegankelijk vanaf loopback
 // (GPS_HTTP_HOST default 127.0.0.1, plus een runtime-check als verdediging
@@ -657,6 +791,45 @@ const httpServer = http.createServer((req, res) => {
         : null,
     }))
     res.end(JSON.stringify({ devices: devList, recent: recent.slice(-50).reverse() }))
+    return
+  }
+  // Uitgaande commando's (feature 4.11) — alleen loopback (hierboven gecheckt).
+  if (req.url === '/command' && req.method === 'POST') {
+    let body = ''
+    req.on('data', (c) => { body += c })
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json')
+      if (LOG_RAW) log('debug', 'command body received', { bytes: body.length, head: body.slice(0, 80) })
+      try {
+        const { imei, command, params } = JSON.parse(body)
+        if (!imei || !command) {
+          res.statusCode = 400
+          res.end(JSON.stringify({ error: 'imei en command verplicht' }))
+          return
+        }
+        const result = enqueueCommand(String(imei), String(command), params ?? {})
+        // Let op: result.status is de COMMANDO-status ('sent'); de HTTP-status
+        // is 400/409 bij een fout, anders 200.
+        res.statusCode = result.error ? (result.status ?? 400) : 200
+        res.end(JSON.stringify(result))
+      } catch (err) {
+        log('warn', 'command post failed', { error: err instanceof Error ? err.message : String(err) })
+        res.statusCode = 400
+        res.end(JSON.stringify({ error: 'ongeldige JSON', detail: err instanceof Error ? err.message : String(err) }))
+      }
+    })
+    return
+  }
+  if (req.url?.startsWith('/command?id=') && req.method === 'GET') {
+    const id = new URL(req.url, 'http://localhost').searchParams.get('id')
+    const entry = id ? commands.get(id) : null
+    res.setHeader('Content-Type', 'application/json')
+    if (!entry) {
+      res.statusCode = 404
+      res.end(JSON.stringify({ error: 'niet gevonden' }))
+      return
+    }
+    res.end(JSON.stringify(entry))
     return
   }
   res.setHeader('Content-Type', 'text/html; charset=utf-8')
