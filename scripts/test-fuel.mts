@@ -5,7 +5,7 @@
 //     uit als brandstof-IO-ID niet geconfigureerd is
 import { prisma } from "@/lib/db";
 import { checkFuelDrop } from "@/lib/fuel-monitor";
-import { fuelStats, fuelSeries, detectFuelDrop } from "@/lib/fuel";
+import { fuelSeries, detectFuelDrop } from "@/lib/fuel";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
 const TAG = `fu-${Date.now()}`;
