@@ -6,8 +6,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import type { IngestSource } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { ingestLocationSchema } from "@/lib/validation";
+import {
+  ingestLocationSchema,
+  ingestBatchSchema,
+} from "@/lib/validation";
 import { validateApiKey } from "@/lib/api-keys";
 import { publishIngestSideEffects } from "@/lib/ingest-effects";
 import { createRateLimiter } from "@/lib/rate-limit";
@@ -40,7 +44,171 @@ const trackerIngestSchema = z.object({
   metadata: trackerMetadataSchema.optional(),
 });
 
-async function trackerIngest(req: NextRequest, trackerKey: string) {
+/**
+ * Bulk-ingest (feature 4.8): verwerkt de offline-queue van de app in één
+ * zending. Garanties:
+ *  - chronologische volgorde (gesorteerd op sampledAt) zodat de km-stand
+ *    en afstandsregistratie oplopen in de juiste richting;
+ *  - idempotentie per punt via content-hash (sourceId|lat|lon|sampledAt) —
+ *    een verloren ACK en opnieuw sturen geeft geen dubbele rijen;
+ *  - sampledAt-garantie: ouder punten overschrijden de actuele positie en
+ *    km-stand niet (conditional update, B-03);
+ *  - side-effects (regels/SSE/geofence) alleen voor het meest recente punt —
+ *    een flush van historische data mag geen meldingen-storm veroorzaken;
+ *  - rate-limit: bulk telt mee (gewogen geregistreerd).
+ */
+async function trackerBulkIngest(
+  body: unknown,
+  source: IngestSource,
+  limiterKey: string
+) {
+  const parsed = ingestBatchSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { accepted: false, error: "Ongeldige bulk-payload", details: parsed.error.flatten() },
+      { status: 400 }
+    );
+  }
+  const installId = (body as { installId?: string }).installId;
+  if (installId && source.externalId && installId !== source.externalId) {
+    return NextResponse.json(
+      { accepted: false, error: "installId hoort niet bij deze trackerKey" },
+      { status: 403 }
+    );
+  }
+
+  const receivedAt = new Date();
+
+  // Chronologisch + sampledAt-guard (geen toekomstige tijdstempels).
+  const points = parsed.data.points
+    .map((p) => {
+      let sampledAt = receivedAt;
+      if (p.timestamp != null) {
+        const n = typeof p.timestamp === "number" ? p.timestamp : Date.parse(p.timestamp);
+        if (!Number.isNaN(n) && n <= receivedAt.getTime() + 5 * 60_000) {
+          sampledAt = new Date(n);
+        }
+      }
+      const hash = createHash("sha256")
+        .update(`${source.id}|${p.latitude}|${p.longitude}|${sampledAt.getTime()}`)
+        .digest("hex");
+      return { ...p, sampledAt, hash };
+    })
+    .sort((a, b) => a.sampledAt.getTime() - b.sampledAt.getTime());
+
+  // Idempotentie per punt: content-hash al opgeslagen?
+  const existing = await prisma.ingestPoint.findMany({
+    where: { sourceId: source.id, recordHash: { in: points.map((p) => p.hash) } },
+    select: { recordHash: true },
+  });
+  const seen = new Set(existing.map((e) => e.recordHash));
+  const toCreate = points.filter((p) => !seen.has(p.hash));
+  const duplicates = points.length - toCreate.length;
+
+  if (toCreate.length > 0) {
+    await prisma.ingestPoint.createMany({
+      data: toCreate.map((p) => ({
+        sourceId: source.id,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        speedMps: p.speedMps ?? null,
+        accuracyMeters: p.accuracyMeters ?? null,
+        altitude: p.altitude ?? null,
+        heading: p.heading != null ? Math.round(p.heading) : null,
+        sampledAt: p.sampledAt,
+        receivedAt,
+        recordHash: p.hash,
+      })),
+      skipDuplicates: true,
+    });
+  }
+
+  // Afstand: pad vanaf de laatste afstandsregistratie langs de NIEUWE punten
+  // (alleen punten ná lastCalcAt tellen mee — ouder materiaal mag de stand
+  // niet beïnvloeden, B-03).
+  const latest = points[points.length - 1];
+  const forCalc = toCreate.filter(
+    (p) => source.lastCalcAt == null || p.sampledAt.getTime() > source.lastCalcAt.getTime()
+  );
+  let totalM = 0;
+  let prevLat = source.lastCalcLat;
+  let prevLon = source.lastCalcLon;
+  let prevAt = source.lastCalcAt;
+  const { calculateDistanceDelta } = await import("@/lib/distance");
+  for (const p of forCalc) {
+    const delta = calculateDistanceDelta(
+      prevLat,
+      prevLon,
+      prevAt,
+      p.latitude,
+      p.longitude,
+      p.sampledAt
+    );
+    totalM += delta.distanceM;
+    prevLat = p.latitude;
+    prevLon = p.longitude;
+    prevAt = p.sampledAt;
+  }
+
+  // Source-state: het meest recente punt wint (conditional update, B25/B03).
+  const positionData = {
+    latitude: latest.latitude,
+    longitude: latest.longitude,
+    speedMps: latest.speedMps ?? source.speedMps,
+    accuracyMeters: latest.accuracyMeters ?? source.accuracyMeters,
+    sampledAt: latest.sampledAt,
+    receivedAt,
+    ...(latest.altitude != null ? { lastAltitude: latest.altitude } : {}),
+    ...(latest.heading != null ? { lastHeading: Math.round(latest.heading) } : {}),
+    ...(latest.batteryLevel != null ? { lastBatteryLevel: latest.batteryLevel } : {}),
+  };
+  const applied = await prisma.ingestSource.updateMany({
+    where: {
+      id: source.id,
+      OR: [{ lastCalcAt: null }, { lastCalcAt: { lt: latest.sampledAt } }],
+    },
+    data: {
+      ...positionData,
+      lastCalcLat: latest.latitude,
+      lastCalcLon: latest.longitude,
+      lastCalcAt: latest.sampledAt,
+      totalDistanceKm: { increment: totalM / 1000 },
+      currentKm: { increment: totalM / 1000 },
+    },
+  });
+  // applied.count === 0 → de flush is volledig ouder dan de laatste stand:
+  // de actuele positie en km-stand NIET overschrijven (sampledAt-garantie,
+  // B-03). De punten zijn wel als GPS-geschiedenis bewaard.
+
+  // Side-effects alleen voor het meest recente punt én alleen als de flush
+  // actueel was (applied.count > 0) — een volledig verouderde flush mag geen
+  // regels/meldingen/SSE over historische posities triggeren.
+  if (applied.count > 0) {
+    await publishIngestSideEffects({
+      prev: source,
+      next: {
+        latitude: latest.latitude,
+        longitude: latest.longitude,
+        speedMps: latest.speedMps ?? null,
+        sampledAt: latest.sampledAt,
+        receivedAt,
+        heading: latest.heading ?? null,
+      },
+    });
+  }
+
+  // Rate-limit meerekenen: bulk telt als points.length zendingen.
+  for (let i = 1; i < points.length; i++) ingestLimiter.record(limiterKey);
+
+  return NextResponse.json({
+    accepted: points.length,
+    stored: toCreate.length,
+    duplicates,
+    trackerId: source.id,
+  });
+}
+
+async function trackerIngest(req: NextRequest, trackerKey: string, limiterKey: string) {
   const source = await prisma.ingestSource.findUnique({
     where: { deviceSecretHash: hashTrackerKey(trackerKey) },
   });
@@ -59,6 +227,12 @@ async function trackerIngest(req: NextRequest, trackerKey: string) {
   }
 
   const body = await req.json().catch(() => null);
+
+  // ── Bulk-pad (feature 4.8): offline-queue van de mobiele app ──
+  if (body && typeof body === "object" && Array.isArray((body as { points?: unknown }).points)) {
+    return trackerBulkIngest(body, source, limiterKey);
+  }
+
   const parsed = trackerIngestSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -194,9 +368,10 @@ export async function POST(req: NextRequest) {
   // eerder onbeperkt records produceren (CODE-REVIEW #4).
   const rawCredential = trackerKey ?? req.headers.get("x-api-key") ??
     req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+  let limiterKey = "";
   if (rawCredential) {
     const credHash = createHash("sha256").update(rawCredential).digest("hex").slice(0, 16);
-    const limiterKey = `ingest:${credHash}`;
+    limiterKey = `ingest:${credHash}`;
     if (ingestLimiter.isLimited(limiterKey, MAX_INGEST_PER_HOUR)) {
       return NextResponse.json(
         { accepted: false, error: "Te veel zendingen; probeer later opnieuw" },
@@ -207,7 +382,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (trackerKey) {
-    return trackerIngest(req, trackerKey);
+    return trackerIngest(req, trackerKey, limiterKey);
   }
 
   // ── Pad 2: legacy X-API-Key + name-upsert (browser-delen e.d.) ──

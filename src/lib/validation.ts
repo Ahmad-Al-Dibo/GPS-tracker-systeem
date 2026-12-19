@@ -29,6 +29,25 @@ export const ingestLocationSchema = z.object({
   source: z.string().max(80).optional(),
 });
 
+// ── Bulk-ingest (feature 4.8): offline-queue van de mobiele app ─────────────
+/** Eén opgespaard GPS-punt (zelfde velden als het single-pad). */
+export const ingestBatchPointSchema = z.object({
+  latitude: z.number().finite().min(-90).max(90),
+  longitude: z.number().finite().min(-180).max(180),
+  accuracyMeters: z.number().finite().min(0).max(100_000).nullable().optional(),
+  speedMps: z.number().finite().min(0).max(200).nullable().optional(),
+  altitude: z.number().finite().min(-1000).max(30000).nullable().optional(),
+  heading: z.number().finite().min(0).max(360).nullable().optional(),
+  batteryLevel: z.number().int().min(0).max(100).nullable().optional(),
+  timestamp: z.union([z.string(), z.number()]).optional(),
+});
+
+/** Bulk-zending: max 500 opgespaarde punten per flush (offline-queue). */
+export const ingestBatchSchema = z.object({
+  installId: z.string().uuid().optional(),
+  points: z.array(ingestBatchPointSchema).min(1).max(500),
+});
+
 // ── Base-schemas per entiteit (audit D11) ───────────────────────────────────
 // Eén velddefinitie per entiteit; create routes gebruiken de base direct,
 // PATCH-routes gebruiken `.partial()` en de locatie-batch dezelfde base als
