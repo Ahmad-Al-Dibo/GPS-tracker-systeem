@@ -355,6 +355,27 @@ export default function VehicleDetailPage() {
     void loadFuel();
   }
 
+  // Ritten (feature 4.3).
+  type TripRow = {
+    id: string;
+    startedAt: string;
+    endedAt: string | null;
+    durationS: number | null;
+    distanceKm: number;
+    maxSpeedKmh: number | null;
+    status: string;
+  };
+  const [trips, setTrips] = useState<TripRow[]>([]);
+
+  const loadTrips = useCallback(async () => {
+    const r = await apiRequest<{ trips: TripRow[] }>(`/api/vehicles/${id}/trips?limit=10`);
+    if (r.ok) setTrips(r.data.trips);
+  }, [id]);
+
+  useEffect(() => {
+    void loadTrips();
+  }, [loadTrips]);
+
   async function remove() {
     if (!confirm("Voertuig naar de prullenbak verplaatsen? GPS-geschiedenis blijft bewaard en je kunt herstellen.")) return;
     await apiRequest(`/api/vehicles/${id}`, { method: "DELETE" });
@@ -985,6 +1006,54 @@ export default function VehicleDetailPage() {
             snelle daling zodra de brandstof-IO-ID op de Instellingen-pagina
             staat.
           </p>
+        </div>
+
+        {/* Ritten (feature 4.3) */}
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-semibold text-slate-900">Ritten</h2>
+            <span className="text-xs text-slate-400">
+              automatisch gedetecteerd · laatste {trips.length}
+            </span>
+          </div>
+          {trips.length > 0 ? (
+            <ul className="space-y-2">
+              {trips.map((t) => (
+                <li
+                  key={t.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 px-3 py-2 text-sm"
+                >
+                  <div className="min-w-0">
+                    <p className="text-slate-800">
+                      {t.distanceKm} km
+                      {t.durationS != null &&
+                        ` · ${Math.max(1, Math.round(t.durationS / 60))} min`}
+                      {t.maxSpeedKmh != null && ` · max ${t.maxSpeedKmh} km/u`}
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      {new Date(t.startedAt).toLocaleString("nl-NL")}
+                      {t.endedAt &&
+                        ` → ${new Date(t.endedAt).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" })}`}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                      t.status === "afgerond"
+                        ? "bg-emerald-100 text-emerald-700"
+                        : "bg-blue-100 text-blue-700"
+                    }`}
+                  >
+                    {t.status === "afgerond" ? "Afgerond" : "Rijdt nog"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-400">
+              Nog geen ritten gedetecteerd — ritten starten automatisch zodra dit
+              voertuig gaat rijden (de job loopt elke minuut).
+            </p>
+          )}
         </div>
 
         {/* Gekoppelde hardware-apparaten (US-12) */}
