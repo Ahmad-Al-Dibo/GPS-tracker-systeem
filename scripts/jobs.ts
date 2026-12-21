@@ -14,6 +14,7 @@ import { runRetentionCleanup } from "@/lib/jobs/retention";
 import { runNotificationDispatch } from "@/lib/jobs/notification-dispatch";
 import { runReportDispatch } from "@/lib/jobs/report-dispatch";
 import { runTripCheck } from "@/lib/jobs/trip-check";
+import { runApkCheck } from "@/lib/jobs/apk-check";
 import { processStaleEvents } from "@/lib/rules/events";
 import { prisma } from "@/lib/db";
 
@@ -50,6 +51,67 @@ async function runRetentionSlot(label: string) {
       .update({ where: { slotKey }, data: { status: "failed", finishedAt: new Date(), error: message } })
       .catch(() => undefined);
     console.error(`[jobs] retention ${label} MISLUKT: ${message}`);
+  }
+}
+
+/**
+ * APK-check (feature 4.14): draait op het instelbare uur (`apkCheckHour`, org-
+ * timezone), max één keer per dag (JobRun-slot). Vóór het uur: niets doen.
+ * Retourneert true als de draai faalde.
+ */
+async function runApkCheckSlot(label: string): Promise<boolean> {
+  try {
+    const settings = await prisma.settings.findUnique({
+      where: { orgKey: "default" },
+      select: { timezone: true, apkCheckHour: true },
+    });
+    const timeZone = settings?.timezone ?? "Europe/Amsterdam";
+    const apkHour = settings?.apkCheckHour ?? 7;
+    const hour = Number(
+      new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", hour12: false }).format(
+        new Date()
+      )
+    );
+    if (hour < apkHour) return false; // vast uur nog niet bereikt
+
+    // Idempotent: max één uitvoering per lokale dag.
+    const dateKey = new Date().toLocaleDateString("sv-SE", { timeZone }); // YYYY-MM-DD
+    const slotKey = `apk-check@${dateKey}`;
+    try {
+      await prisma.jobRun.create({
+        data: { jobName: "apk-check", slotKey, status: "running" },
+      });
+    } catch {
+      return false; // vandaag al gedraaid (unique constraint)
+    }
+
+    const startedAt = Date.now();
+    try {
+      const result = await runApkCheck();
+      await prisma.jobRun.update({
+        where: { slotKey },
+        data: {
+          status: "success",
+          finishedAt: new Date(),
+          durationMs: Date.now() - startedAt,
+          result: result as unknown as Record<string, number>,
+        },
+      });
+      console.log(
+        `[jobs] ${label}: APK-check (bekeken: ${result.checked}, nadert: ${result.soon}, vervallen: ${result.overdue}, gemeld: ${result.notified})`
+      );
+      return false;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      await prisma.jobRun
+        .update({ where: { slotKey }, data: { status: "failed", error: message } })
+        .catch(() => undefined);
+      console.error(`[jobs] ${label}: APK-check mislukt: ${message}`);
+      return true;
+    }
+  } catch (err) {
+    console.error(`[jobs] ${label}: APK-check mislukt:`, err);
+    return true;
   }
 }
 
@@ -115,6 +177,8 @@ async function runOnce(label: string): Promise<{ failed: number }> {
     failed += 1;
     console.error(`[jobs] ${label}: trip-check mislukt:`, err);
   }
+  // APK-check (4.14): op het instelbare uur, max één keer per dag.
+  if (await runApkCheckSlot(label)) failed += 1;
   await runRetentionSlot(label);
   return { failed };
 }
