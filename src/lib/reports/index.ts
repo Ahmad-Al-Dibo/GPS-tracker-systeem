@@ -29,6 +29,7 @@ export const REPORT_TYPES = [
   "tasks",
   "fuel",
   "drivers",
+  "trips",
 ] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 
@@ -328,6 +329,51 @@ export async function buildReport(
           TakenOverTijd: c.tasks.overdue,
           Score: c.score,
           FleetRang: c.fleetRank ? `${c.fleetRank.rank}/${c.fleetRank.total}` : "—",
+        }));
+      },
+    },
+
+    // 8. Ritten (feature 4.3)
+    trips: {
+      title: "Ritten",
+      columns: [
+        "Voertuig",
+        "Start",
+        "Einde",
+        "DuurMin",
+        "AfstandKm",
+        "MaxSnelheidKmh",
+        "Status",
+        "StartLat",
+        "StartLon",
+        "EindLat",
+        "EindLon",
+      ],
+      build: async () => {
+        const trips = await prisma.trip.findMany({
+          where: {
+            vehicle: { deletedAt: null, ...ownerFilter },
+            ...(from || to ? dateFilter("startedAt") : {}),
+          },
+          include: {
+            vehicle: { select: { name: true, displayName: true } },
+          },
+          orderBy: { startedAt: "desc" },
+          take: REPORT_FETCH_CAP,
+        });
+        return trips.map((t) => ({
+          Voertuig: t.vehicle.displayName ?? t.vehicle.name,
+          Start: t.startedAt.toISOString(),
+          Einde: t.endedAt?.toISOString() ?? "",
+          DuurMin:
+            t.durationS != null ? Math.round(t.durationS / 60) : "",
+          AfstandKm: (t.distanceM / 1000).toFixed(2),
+          MaxSnelheidKmh: t.maxSpeedKmh ?? "",
+          Status: t.endedAt ? "afgerond" : "rijdt nog",
+          StartLat: t.startLat ?? "",
+          StartLon: t.startLon ?? "",
+          EindLat: t.endLat ?? "",
+          EindLon: t.endLon ?? "",
         }));
       },
     },

@@ -57,6 +57,12 @@ const REPORT_TYPES: ReportType[] = [
     desc: "Meldingen, taken en gedragsscore per chauffeur met vlootvergelijking.",
     icon: "🧑‍✈️",
   },
+  {
+    type: "trips",
+    title: "Ritten",
+    desc: "Automatisch gedetecteerde ritten met afstand, duur en maximumsnelheid.",
+    icon: "🛣️",
+  },
 ];
 
 type Preview = {
