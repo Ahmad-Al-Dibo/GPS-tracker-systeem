@@ -19,6 +19,12 @@ lint/typecheck/build · 420/420 records onder load.**
 > 34/34), allemaal groen op `documentations-and-planning`. Zie `STATUS.md`
 > taak 21.
 
+> **Update 21-12:** taak 21 **afgerond — alle 14 features** uit het
+> logica-rapport §4 opgeleverd (4.13 Kenteken/RDW + 4.14 APK-dagcheck als
+> laatste). Inmiddels **43 testscripts**, waarvan de volledige regressieserie
+> van 24 backend-scripts **24/24 groen** is (18-12-rapport blijft de meting
+> van die datum; actuele stand in `STATUS.md`).
+
 ## Omgeving
 
 | Onderdeel | Waarde |
