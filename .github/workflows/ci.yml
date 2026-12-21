@@ -19,8 +19,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Prisma resolve't env-referenties in het datasource-blok ook bij
+      # generate/validate; dummy-waarden volstaan (geen DB in CI).
       - run: npx prisma generate
+        env:
+          DATABASE_URL: postgresql://user:pass@localhost:5432/gps_tracking
+          SHADOW_DATABASE_URL: postgresql://user:pass@localhost:5432/gps_shadow
       - run: npx prisma validate
+        env:
+          DATABASE_URL: postgresql://user:pass@localhost:5432/gps_tracking
+          SHADOW_DATABASE_URL: postgresql://user:pass@localhost:5432/gps_shadow
       - run: npm run lint
       - run: npm run typecheck
       - name: TCP-protocoltest (zelfstandig)

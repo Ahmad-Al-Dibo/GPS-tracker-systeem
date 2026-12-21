@@ -8,6 +8,11 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+  // Shadow-database voor `migrate dev`: de automatisch aangemaakte shadow
+  // krijgt de server-default WIN1252 (emoji's in migraties falen dan); deze
+  // expliciete UTF8-shadow (aangemaakt met -T template0 --encoding=UTF8)
+  // voorkomt dat. Niet nodig voor deploy/production.
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
 }
 
 // ─── Enums ──────────────────────────────────────────────
@@ -294,6 +299,10 @@ model IngestSource {
   trackerCategories TrackerSourceCategory[]
   maintenanceSchedules MaintenanceSchedule[]
   fuelEntries FuelEntry[]
+  trips Trip[]
+  /// SampledAt van het laatst door de trip-check verwerkte GPS-punt
+  /// (anker voor de idempotente ritdetectie, feature 4.3).
+  lastTripAt  DateTime? @map("last_trip_at")
 
   @@index([ownerUserId])
   @@index([vehicleGroup])
@@ -900,6 +909,36 @@ model FuelEntry {
 
   @@index([vehicleId, at])
   @@map("fuel_entries")
+}
+
+// ─── Ritdetectie (feature 4.3) ──────────────────────────
+
+/// Automatisch gedetecteerde rit. Open = rijdt nog (endedAt null);
+/// de trip-check job sluit hem na MAX_TIME_GAP_S stilstand.
+model Trip {
+  id          String    @id @default(uuid()) @db.Uuid
+  vehicleId   String    @map("vehicle_id") @db.Uuid
+  startedAt   DateTime  @map("started_at")
+  endedAt     DateTime? @map("ended_at")
+  /// Afgelegde afstand in meters binnen de rit
+  distanceM   Float     @default(0) @map("distance_m")
+  durationS   Int?      @map("duration_s")
+  maxSpeedKmh Float?    @map("max_speed_kmh")
+  startLat    Float?    @map("start_lat")
+  startLon    Float?    @map("start_lon")
+  endLat      Float?    @map("end_lat")
+  endLon      Float?    @map("end_lon")
+  /// Laatste keer dat er écht beweging was in de rit — sluitingsmoment
+  /// en stilstand-timer (MAX_TIME_GAP_S vanaf dit punt).
+  lastMovingAt DateTime? @map("last_moving_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  vehicle IngestSource @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([vehicleId, startedAt])
+  @@index([endedAt])
+  @@map("trips")
 }
 
 // ─── Notifications ──────────────────────────────────────
