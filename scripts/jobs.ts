@@ -13,6 +13,7 @@ import { runDueJobs, JOB_DEADLINE_CHECK } from "@/lib/jobs/runner";
 import { runRetentionCleanup } from "@/lib/jobs/retention";
 import { runNotificationDispatch } from "@/lib/jobs/notification-dispatch";
 import { runReportDispatch } from "@/lib/jobs/report-dispatch";
+import { runTripCheck } from "@/lib/jobs/trip-check";
 import { processStaleEvents } from "@/lib/rules/events";
 import { prisma } from "@/lib/db";
 
@@ -100,6 +101,19 @@ async function runOnce(label: string): Promise<{ failed: number }> {
   } catch (err) {
     failed += 1;
     console.error(`[jobs] ${label}: report-dispatch mislukt:`, err);
+  }
+  // Ritdetectie (4.3): segmenteer GPS-punten in ritten + sluit stilstaande
+  // ritten. Idempotent (lastTripAt-anker), dus elke tick veilig.
+  try {
+    const trips = await runTripCheck();
+    if (trips.tripsOpened > 0 || trips.tripsClosed > 0 || trips.pointsProcessed > 0) {
+      console.log(
+        `[jobs] ${label}: ritten (verwerkt: ${trips.pointsProcessed} punten, geopend: ${trips.tripsOpened}, gesloten: ${trips.tripsClosed})`
+      );
+    }
+  } catch (err) {
+    failed += 1;
+    console.error(`[jobs] ${label}: trip-check mislukt:`, err);
   }
   await runRetentionSlot(label);
   return { failed };
