@@ -25,6 +25,9 @@ const settingsUpdateSchema = z
     escalationMinutes: z.number().int().min(0).max(1440),
     // Brandstof-IO (feature 4.4)
     fuelIoId: z.number().int().min(0).max(65535).nullable(),
+    // APK-check (feature 4.14)
+    apkCheckHour: z.number().int().min(0).max(23),
+    apkWarnDays: z.number().int().min(1).max(365),
   })
   .partial()
   .refine((d) => Object.keys(d).length > 0, { message: "Geen wijzigingen opgegeven" });

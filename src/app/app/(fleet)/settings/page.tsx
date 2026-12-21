@@ -19,6 +19,9 @@ type Settings = {
   escalationMinutes: number;
   // Brandstof-IO (feature 4.4)
   fuelIoId: number | null;
+  // APK-check (feature 4.14)
+  apkCheckHour: number;
+  apkWarnDays: number;
 };
 
 export default function SettingsPage() {
@@ -241,6 +244,36 @@ export default function SettingsPage() {
               disabled={!isAdmin}
               title="IO-ID van het brandstofniveau-element in de GPS-zendingen; leeg = brandstofmonitor uit"
               placeholder="bijv. 2"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50"
+            />
+          </label>
+          <label className="text-sm">
+            APK-check uitvoeren om (uur)
+            <input
+              type="number"
+              min={0}
+              max={23}
+              value={settings.apkCheckHour ?? 7}
+              onChange={(e) =>
+                setSettings({ ...settings, apkCheckHour: Number(e.target.value) })
+              }
+              disabled={!isAdmin}
+              title="Uitgevoerd in de tijdzone van de organisatie; max één keer per dag"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50"
+            />
+          </label>
+          <label className="text-sm">
+            APK-melding bij (dagen vooraf)
+            <input
+              type="number"
+              min={1}
+              max={365}
+              value={settings.apkWarnDays ?? 30}
+              onChange={(e) =>
+                setSettings({ ...settings, apkWarnDays: Number(e.target.value) })
+              }
+              disabled={!isAdmin}
+              title="Melding zodra de APK binnen dit aantal dagen vervalt; vervallen APK's worden altijd gemeld"
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50"
             />
           </label>
