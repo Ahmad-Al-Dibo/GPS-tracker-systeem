@@ -79,8 +79,52 @@ export default function VehiclesPage() {
     name: "", displayName: "", licensePlate: "", brand: "", vehicleType: "",
     color: "", yearOfBuild: "", startingKm: "", vehicleGroup: "", notes: "",
     iconEmoji: "🚗", trackerSerial: "", trackerBrand: "", trackerType: "",
-    simCardNumber: "", trackerSource: "app",
+    simCardNumber: "", trackerSource: "app", apkExpiresAt: "", fuelType: "",
   });
+  // RDW-lookup (feature 4.13): knop stelt velden voor — nooit automatisch opslaan.
+  const [rdwBusy, setRdwBusy] = useState(false);
+  const [rdwMsg, setRdwMsg] = useState<string | null>(null);
+
+  type RdwResult = {
+    kenteken: string;
+    merk: string | null;
+    type: string | null;
+    kleur: string | null;
+    apkExpiresAt: string | null;
+    fuelType: string | null;
+  };
+
+  async function fetchRdwFromKenteken() {
+    if (!form.licensePlate.trim()) {
+      setError("Vul eerst een kenteken in");
+      return;
+    }
+    setRdwBusy(true);
+    setRdwMsg(null);
+    setError(null);
+    const r = await apiRequest<RdwResult>(
+      `/api/vehicles/rdw?kenteken=${encodeURIComponent(form.licensePlate)}`
+    );
+    setRdwBusy(false);
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    // Voorstellen in het formulier — de gebruiker controleert en slaat zelf op.
+    setForm((f) => ({
+      ...f,
+      brand: r.data.merk ?? f.brand,
+      vehicleType: r.data.type ?? f.vehicleType,
+      color: r.data.kleur ?? f.color,
+      apkExpiresAt: r.data.apkExpiresAt
+        ? r.data.apkExpiresAt.slice(0, 10)
+        : f.apkExpiresAt,
+      fuelType: r.data.fuelType ?? f.fuelType,
+    }));
+    setRdwMsg(
+      `✓ RDW gevonden: ${r.data.merk ?? "?"} ${r.data.type ?? ""} — controleer de velden vóór opslaan`
+    );
+  }
 
   const load = useCallback(async () => {
     try {
@@ -109,6 +153,11 @@ export default function VehiclesPage() {
       vehicleGroup: form.vehicleGroup || null, notes: form.notes || null,
       trackerSerial: form.trackerSerial || null, trackerBrand: form.trackerBrand || null,
       trackerType: form.trackerType || null, simCardNumber: form.simCardNumber || null,
+      // RDW-velden (feature 4.13): datum → ISO, tekst → null bij leeg.
+      apkExpiresAt: form.apkExpiresAt
+        ? new Date(`${form.apkExpiresAt}T00:00:00`).toISOString()
+        : null,
+      fuelType: form.fuelType || null,
     }));
     if (!r.ok) { setError(r.error); return; }
     setShowForm(false);
@@ -209,6 +258,48 @@ export default function VehiclesPage() {
                 />
               </label>
             ))}
+            {/* RDW-kentekenlookup (feature 4.13) */}
+            <div className="sm:col-span-2 lg:col-span-3 rounded-lg border border-blue-100 bg-blue-50 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void fetchRdwFromKenteken()}
+                  disabled={rdwBusy}
+                  className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {rdwBusy ? "RDW raadplegen…" : "🔍 Gegevens ophalen bij kenteken"}
+                </button>
+                {rdwMsg && (
+                  <span className="text-xs text-blue-800">{rdwMsg}</span>
+                )}
+              </div>
+              <p className="mt-1.5 text-[11px] text-blue-700/70">
+                Haalt merk, type, kleur, brandstof en APK-datum op bij de RDW —
+                de velden worden alleen <b>voorgesteld</b>; jij controleert en
+                slaat op. Handmatig ingevulde waarden blijven leidend.
+              </p>
+              <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                <label className="text-sm text-slate-700">
+                  APK-vervaldatum
+                  <input
+                    type="date"
+                    value={form.apkExpiresAt}
+                    onChange={(e) => setForm({ ...form, apkExpiresAt: e.target.value })}
+                    disabled={!form.apkExpiresAt && rdwBusy}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:ring-1 focus:ring-blue-100"
+                  />
+                </label>
+                <label className="text-sm text-slate-700">
+                  Brandstof
+                  <input
+                    value={form.fuelType}
+                    onChange={(e) => setForm({ ...form, fuelType: e.target.value })}
+                    placeholder="Benzine / Elektrisch / LPG"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-blue-500 focus:ring-1 focus:ring-blue-100"
+                  />
+                </label>
+              </div>
+            </div>
             <label className="text-sm text-slate-700">
               Bouwjaar
               <input type="number" value={form.yearOfBuild}

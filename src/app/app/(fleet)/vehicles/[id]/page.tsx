@@ -38,6 +38,8 @@ type VehicleDetail = {
   isActive: boolean;
   operationalStatus: string;
   operationalStatusLabel?: string | null;
+  apkExpiresAt?: string | null;
+  fuelType?: string | null;
   trackerSerial: string | null;
   trackerBrand: string | null;
   trackerType: string | null;
@@ -138,6 +140,8 @@ export default function VehicleDetailPage() {
         startingKm: d.startingKm, vehicleGroup: d.vehicleGroup,
         notes: d.notes, iconEmoji: d.iconEmoji,
         description: d.description, isActive: d.isActive,
+        apkExpiresAt: d.apkExpiresAt ?? null,
+        fuelType: d.fuelType ?? null,
       });
     } else {
       router.push("/app/vehicles");
@@ -177,7 +181,18 @@ export default function VehicleDetailPage() {
   async function save() {
     setError(null);
     // D12: apiRequest + jsonRequest i.p.v. ruwe fetch.
-    const r = await apiRequest(`/api/vehicles/${id}`, jsonRequest("PATCH", form));
+    // APK-datum: date-input levert "YYYY-MM-DD", de API ISO — naar ISO.
+    const apkRaw = String(form.apkExpiresAt ?? "");
+    const r = await apiRequest(
+      `/api/vehicles/${id}`,
+      jsonRequest("PATCH", {
+        ...form,
+        apkExpiresAt: apkRaw
+          ? new Date(apkRaw.length === 10 ? `${apkRaw}T00:00:00` : apkRaw).toISOString()
+          : null,
+        fuelType: form.fuelType || null,
+      })
+    );
     if (!r.ok) {
       setError(r.error);
       return;
@@ -209,6 +224,45 @@ export default function VehicleDetailPage() {
           }
         : v
     );
+  }
+
+  // ── RDW-kentekenlookup (feature 4.13) — voorstel, nooit automatisch ──
+  const [rdwBusy, setRdwBusy] = useState(false);
+  const [rdwMsg, setRdwMsg] = useState<string | null>(null);
+
+  async function fetchRdwFromKenteken() {
+    const plate = String(form.licensePlate ?? vehicle?.licensePlate ?? "").trim();
+    if (!plate) {
+      setError("Vul eerst een kenteken in");
+      return;
+    }
+    setRdwBusy(true);
+    setRdwMsg(null);
+    setError(null);
+    const r = await apiRequest<{
+      merk: string | null;
+      type: string | null;
+      kleur: string | null;
+      apkExpiresAt: string | null;
+      fuelType: string | null;
+    }>(`/api/vehicles/rdw?kenteken=${encodeURIComponent(plate)}`);
+    setRdwBusy(false);
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    // Voorstellen in het formulier — opslaan blijft handmatig.
+    setForm((f) => ({
+      ...f,
+      brand: r.data.merk ?? String(f.brand ?? ""),
+      vehicleType: r.data.type ?? String(f.vehicleType ?? ""),
+      color: r.data.kleur ?? String(f.color ?? ""),
+      apkExpiresAt: r.data.apkExpiresAt
+        ? r.data.apkExpiresAt.slice(0, 10)
+        : (f.apkExpiresAt as string | null),
+      fuelType: r.data.fuelType ?? (f.fuelType as string | null),
+    }));
+    setRdwMsg(`✓ RDW: ${r.data.merk ?? "?"} ${r.data.type ?? ""} — controleer vóór opslaan`);
   }
 
   /** Onderhoudsregel toevoegen (feature 4.2). */
@@ -569,6 +623,40 @@ export default function VehicleDetailPage() {
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-100"
                 />
               </label>
+              {/* RDW-lookup + velden (feature 4.13) */}
+              <div className="sm:col-span-2 rounded-lg border border-blue-100 bg-blue-50 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void fetchRdwFromKenteken()}
+                    disabled={rdwBusy}
+                    className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {rdwBusy ? "RDW raadplegen…" : "🔍 Gegevens ophalen bij kenteken"}
+                  </button>
+                  {rdwMsg && <span className="text-xs text-blue-800">{rdwMsg}</span>}
+                </div>
+                <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                  <label className="text-sm text-slate-700">
+                    APK-vervaldatum
+                    <input
+                      type="date"
+                      value={String(form.apkExpiresAt ?? "").slice(0, 10)}
+                      onChange={(e) => setForm({ ...form, apkExpiresAt: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-100"
+                    />
+                  </label>
+                  <label className="text-sm text-slate-700">
+                    Brandstof
+                    <input
+                      value={String(form.fuelType ?? "")}
+                      onChange={(e) => setForm({ ...form, fuelType: e.target.value })}
+                      placeholder="Benzine / Elektrisch / LPG"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm placeholder-slate-400 focus:border-blue-500 focus:ring-1 focus:ring-blue-100"
+                    />
+                  </label>
+                </div>
+              </div>
               <button onClick={save}
                 className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 sm:col-span-2">
                 Opslaan
@@ -587,6 +675,14 @@ export default function VehicleDetailPage() {
                 ["Huidige km", vehicle.currentKm?.toLocaleString()],
                 ["Totaal afstand", vehicle.totalDistanceKm != null ? `${Math.round(vehicle.totalDistanceKm)} km` : null],
                 ["Groep", vehicle.vehicleGroup],
+                // RDW-velden (feature 4.13)
+                [
+                  "APK tot",
+                  vehicle.apkExpiresAt
+                    ? new Date(vehicle.apkExpiresAt).toLocaleDateString("nl-NL")
+                    : null,
+                ],
+                ["Brandstof", vehicle.fuelType],
               ].map(([label, value]) => (
                 <div key={label}>
                   <dt className="text-xs text-slate-400">{label}</dt>
