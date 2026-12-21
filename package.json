@@ -41,6 +41,7 @@
     "test:tracker-command": "tsx scripts/test-tracker-command.mts",
     "test:trips": "tsx scripts/test-trips.mts",
     "test:rdw": "tsx scripts/test-rdw.mts",
+    "test:apk-check": "tsx scripts/test-apk-check.mts",
     "test:authz": "node scripts/test-authz.mjs",
     "test:selection": "node scripts/test-selection.mjs",
     "test:uploads": "node scripts/test-uploads.mjs",
