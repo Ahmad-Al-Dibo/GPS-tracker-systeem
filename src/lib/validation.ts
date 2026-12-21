@@ -92,6 +92,9 @@ export const vehicleBaseSchema = z.object({
   operationalStatus: z
     .enum(["in_bedrijf", "onderhoud", "stilgezet", "afgeschreven", "beschikbaar"])
     .optional(),
+  // RDW-gegevens (feature 4.13): opgehaald bij kenteken of handmatig.
+  apkExpiresAt: z.string().datetime({ offset: true }).nullable().optional(),
+  fuelType: z.string().trim().max(60).nullable().optional(),
 });
 
 export const locationBaseSchema = z.object({

@@ -191,6 +191,9 @@ export async function POST(req: NextRequest) {
         simCardNumber: d.simCardNumber,
         trackerSource: d.trackerSource,
         ...(d.operationalStatus ? { operationalStatus: d.operationalStatus } : {}),
+        // RDW-velden (feature 4.13)
+        apkExpiresAt: d.apkExpiresAt ? new Date(d.apkExpiresAt) : null,
+        fuelType: d.fuelType ?? null,
         ownerUserId: auth.user.id,
       },
     });
