@@ -1048,6 +1048,12 @@ model Settings {
   /// null = brandstof-IO niet geconfigureerd (monitor uit).
   fuelIoId           Int?    @map("fuel_io_id")
 
+  // ── APK-check (feature 4.14) ──
+  /// Uur waarop de dagelijkse APK-check draait (0–23, org-timezone).
+  apkCheckHour       Int     @default(7) @map("apk_check_hour")
+  /// Drempel "nadert": melding bij APK binnen X dagen.
+  apkWarnDays        Int     @default(30) @map("apk_warn_days")
+
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("settings")
