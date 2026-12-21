@@ -243,6 +243,10 @@ model IngestSource {
   /// Operationele status (feature 4.1): in_bedrijf (default) · onderhoud ·
   /// stilgezet · afgeschreven · beschikbaar — onafhankelijk van signaalstatus.
   operationalStatus OperationalStatus @default(in_bedrijf) @map("operational_status")
+  /// APK-vervaldatum, opgehaald bij de RDW (feature 4.13) of handmatig.
+  apkExpiresAt     DateTime? @map("apk_expires_at")
+  /// Brandstof-omschrijving uit de RDW (bijv. "Benzine", "Elektrisch").
+  fuelType         String?   @map("fuel_type")
   notes          String?
 
   // ── Tracker-gegevens (US-05) ──
