@@ -59,6 +59,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   return NextResponse.json({
     ...vehicle,
+    // Terugval op de interne naam: zonder weergave-naam krijg je anders een
+    // lege detailkop (het formulier stuurt "" i.p.v. null bij leeg veld).
+    displayName: vehicle.displayName || vehicle.name,
     // Operationele status (feature 4.1) — label voor directe weergave.
     operationalStatusLabel: operationalStatusLabel(vehicle.operationalStatus),
     // SPEED-CONTRACT: speedKmh = alleen live snelheid (centrale tracking-state);
@@ -145,11 +148,19 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   const updated = await prisma.ingestSource.update({
     where: { id },
-    data: parsed.data,
+    // Lege string → null (zelfde normalisatie als POST): "" zou de
+    // terugval `displayName || name` in de weergaven blokkeren.
+    data: {
+      ...parsed.data,
+      ...(parsed.data.displayName !== undefined
+        ? { displayName: parsed.data.displayName || null }
+        : {}),
+    },
   });
 
   return NextResponse.json({
     ...updated,
+    displayName: updated.displayName || updated.name,
     createdAt: updated.createdAt.toISOString(),
     updatedAt: updated.updatedAt.toISOString(),
   });

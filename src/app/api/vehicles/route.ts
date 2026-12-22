@@ -84,7 +84,10 @@ export async function GET(req: NextRequest) {
     return {
       id: v.id,
       name: v.name,
-      displayName: v.displayName ?? v.name,
+      // `||` i.p.v. `??`: een lege string (oudere UI-schrijfwijze) valt
+      // anders niet terug op de interne naam → lege lijstregel + niet
+      // vindbaar via het zoekveld.
+      displayName: v.displayName || v.name,
       licensePlate: v.licensePlate,
       brand: v.brand,
       vehicleType: v.vehicleType,
@@ -172,7 +175,9 @@ export async function POST(req: NextRequest) {
     vehicle = await prisma.ingestSource.create({
       data: {
         name: d.name,
-        displayName: d.displayName,
+        // Lege string → null: anders blijft "" staan en valt de weergave
+        // (die terugvalt op `?? name`) leeg uit in lijst én detail.
+        displayName: d.displayName || null,
         licensePlate: d.licensePlate,
         brand: d.brand,
         vehicleType: d.vehicleType,

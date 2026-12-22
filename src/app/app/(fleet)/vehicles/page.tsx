@@ -148,6 +148,9 @@ export default function VehiclesPage() {
       ...form,
       yearOfBuild: form.yearOfBuild ? Number(form.yearOfBuild) : null,
       startingKm: form.startingKm ? Number(form.startingKm) : null,
+      // Leeg weergaveveld → null (niet "" — dat blokkeert de terugval op
+      // de interne naam en geeft een lege lijstregel/detailkop).
+      displayName: form.displayName || null,
       licensePlate: form.licensePlate || null, brand: form.brand || null,
       vehicleType: form.vehicleType || null, color: form.color || null,
       vehicleGroup: form.vehicleGroup || null, notes: form.notes || null,
