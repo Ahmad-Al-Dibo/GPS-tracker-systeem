@@ -3,7 +3,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { readPendingToken, verifyTotp, matchBackupCode } from "@/lib/two-fa";
-import { createSession } from "@/lib/auth-session";
+import { createSession, isUuid } from "@/lib/auth-session";
 import { logger } from "@/lib/logger";
 import { logAudit } from "@/lib/audit";
 import { createRateLimiter } from "@/lib/rate-limit";
@@ -46,7 +46,10 @@ export async function POST(req: NextRequest) {
   } catch {
     userId = "";
   }
-  const user = userId ? await prisma.user.findUnique({ where: { id: userId } }) : null;
+  // Niet-UUID (bv. "AAAA" in een nep-token) → nooit in de Uuid-kolom van
+  // prisma.user — die gooide een PrismaClientValidationError → 500.
+  const user =
+    userId && isUuid(userId) ? await prisma.user.findUnique({ where: { id: userId } }) : null;
   if (!user || !readPendingToken(token, user.passwordHash)) {
     return NextResponse.json(
       { error: "Ongeldige of verlopen aanvraag — log opnieuw in" },

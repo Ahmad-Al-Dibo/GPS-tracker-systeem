@@ -3,7 +3,7 @@
 // Publieke registratie is verwijderd — alleen admin-account via seed.
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { SESSION_COOKIE, SESSION_TTL_MS } from "@/lib/auth-session";
+import { SESSION_COOKIE, SESSION_TTL_MS, isUuid } from "@/lib/auth-session";
 
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
@@ -29,7 +29,10 @@ export async function proxy(req: NextRequest) {
 
   if (isPublic) return NextResponse.next();
 
-  if (!sessionId) {
+  // Niet-UUID cookie (corrupt of handmatig gewijzigd) → behandelen als
+  // geen sessie. Zonder deze guard gooide Prisma een validatiefout in de
+  // Uuid-kolom → 500 op API-routes in plaats van een nette 401.
+  if (!sessionId || !isUuid(sessionId)) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json({ error: "Niet ingelogd" }, { status: 401 });
     }
