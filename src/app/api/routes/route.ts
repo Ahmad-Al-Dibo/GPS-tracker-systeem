@@ -6,11 +6,16 @@ import { logAudit } from "@/lib/audit";
 import { routeCreateSchema, serializeRoute } from "@/lib/locations/routes";
 
 export async function GET() {
-  const { res } = await requireAuth();
+  const { auth, res } = await requireAuth();
   if (res) return res;
 
   const routes = await prisma.route.findMany({
-    where: { deletedAt: null },
+    // Tenancy (B10): niet-admin ziet alleen eigen routes; legacy-rijen zonder
+    // eigenaar (createdById null) zijn voorbehouden aan admins.
+    where: {
+      deletedAt: null,
+      ...(auth.user.role === "admin" ? {} : { createdById: auth.user.id }),
+    },
     include: { points: true },
     orderBy: { updatedAt: "desc" },
   });

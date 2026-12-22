@@ -75,3 +75,61 @@ export function legacyStatusLabel(state: TrackingState): "fresh" | "stale" | "no
   if (state === "online") return "fresh";
   return "stale"; // stale én offline gedragen zich voor de UI als "niet vers"
 }
+
+/** Verbindingslabel voor API-contracten: "unknown" → "never_connected"
+ * (D14-fix: deze mapping stond gekopieerd in /api/devices en
+ * /api/vehicles/[id]). */
+export function connectionStateLabel(
+  state: DeviceConnState
+): DeviceConnState | "never_connected" {
+  return state === "unknown" ? "never_connected" : state;
+}
+
+// ─── Signaalstatus (dashboard) ─────────────────────────────────────────────
+// Vier Nederlandse statuslabels voor het dashboard; single source of truth
+// zodat API en UI nooit van elkaar afwijken.
+
+export type SignalStatus = "recent" | "stale" | "offline" | "no_fix";
+
+/**
+ * Signaalstatus van een voertuig/apparaat:
+ *   - nooit data            → offline
+ *   - ouder dan offline-venster → offline
+ *   - geen geldige positie  → no_fix (data wél, fix niet)
+ *   - vers (online-venster) → recent
+ *   - daartussen            → stale
+ */
+export function computeSignalStatus(input: {
+  lastDataAt: Date | null | undefined;
+  hasFix: boolean;
+}): SignalStatus {
+  if (input.lastDataAt == null) return "offline";
+  const ageS = (Date.now() - input.lastDataAt.getTime()) / 1000;
+  if (ageS >= FRESH_OFFLINE_S) return "offline";
+  if (input.hasFix === false) return "no_fix";
+  if (ageS < FRESH_ONLINE_S) return "recent";
+  return "stale";
+}
+
+const SIGNAL_STATUS_LABELS: Record<SignalStatus, string> = {
+  recent: "Recent signaal",
+  stale: "Verouderd signaal",
+  offline: "Offline",
+  no_fix: "Geen GPS-fix",
+};
+
+/** Nederlandse UI-label bij een signaalstatus. */
+export function signalStatusLabel(s: SignalStatus): string {
+  return SIGNAL_STATUS_LABELS[s];
+}
+
+/** Kleurtoon per signaalstatus, zodat de UI overal consistent kleurt. */
+export const SIGNAL_STATUS_TONE: Record<
+  SignalStatus,
+  "ok" | "warn" | "muted" | "info"
+> = {
+  recent: "ok",
+  stale: "warn",
+  offline: "muted",
+  no_fix: "info",
+};

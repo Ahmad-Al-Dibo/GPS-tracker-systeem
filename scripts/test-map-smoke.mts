@@ -1,7 +1,7 @@
 // Tijdelijke map-smoke-test (Phase 1 step 3 verificatie)
 import { chromium } from "playwright";
 
-const BASE = "http://localhost:3000";
+const BASE = process.env.BASE_URL ?? "http://localhost:3000";
 
 function overlaps(
   a: { x: number; y: number; width: number; height: number },
@@ -30,8 +30,43 @@ async function main() {
   const consoleErrors: string[] = [];
   page.on("pageerror", (e) => consoleErrors.push(String(e)));
 
+  // Testvoertuig + GPS-punt zaaien (API) zodat de geschiedenischecks echte data
+  // hebben. LET OP: dit gebeurt VÓÓR de UI-login — het single-session-beleid
+  // zou een aparte API-login de browsersessie ontnemen.
+  const seedName = `map-smoke-${Date.now()}`;
+  let seedVehicleId = "";
+  try {
+    const api = process.env.BASE_URL ?? "http://localhost:3000";
+    const email = process.env.ADMIN_EMAIL ?? "admin@gps.local";
+    const pass = process.env.ADMIN_PASSWORD ?? "Admin123!";
+    const login = await fetch(`${api}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identifier: email, password: pass }),
+    });
+    const cookie = login.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+    const H = { Cookie: cookie, "Content-Type": "application/json" };
+    const veh = await (await fetch(`${api}/api/vehicles`, {
+      method: "POST",
+      headers: H,
+      body: JSON.stringify({ name: seedName, licensePlate: "SMK-01" }),
+    })).json();
+    seedVehicleId = veh.id ?? "";
+    const keyRes = await (await fetch(`${api}/api/keys`, {
+      method: "POST", headers: H, body: JSON.stringify({ label: `map-smoke-key-${Date.now()}` }),
+    })).json();
+    const apiKey = keyRes.key ?? keyRes.raw ?? keyRes.apiKey;
+    await fetch(`${api}/api/ingest`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+      body: JSON.stringify({ name: seedName, latitude: 52.21, longitude: 6.9, speedMps: 8, sampledAt: new Date().toISOString() }),
+    });
+  } catch {
+    // seed mislukt: geschiedenischecks melden dit als FAIL
+  }
+
   // Login
-  await page.goto(`${BASE}/login`, { waitUntil: "networkidle", timeout: 30000 });
+  await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 30000 });
   await page.fill('input[autocomplete="username"]', "admin");
   await page.fill('input[type="password"]', "Admin123!");
   await page.click('button[type="submit"]');
@@ -39,7 +74,7 @@ async function main() {
   check(true, "login");
 
   // ── Live Kaart ──
-  await page.goto(`${BASE}/app/map`, { waitUntil: "networkidle", timeout: 30000 });
+  await page.goto(`${BASE}/app/map`, { waitUntil: "load", timeout: 30000 });
   await page.waitForSelector(".leaflet-container", { timeout: 15000 });
   check(true, "map: leaflet-container rendert");
 
@@ -67,70 +102,125 @@ async function main() {
     check(!overlaps(zoomBox, locBox), "map: zoom-control overlapt locate-knop niet");
   }
 
-  // Zoekbalk werkt (typ → resultaten of nette fout)
-  await search.fill("Haaksbergen");
-  await page.waitForTimeout(1500); // debounce 450ms + request
-  const resultsOrError = await page.locator(
-    'ul[role="listbox"], div:has-text("Geen resultaten"), div:has-text("Netwerkfout")'
-  ).count();
-  check(resultsOrError > 0, "map: zoekactie toont resultaten/foutmelding");
-
-  // ── Historie ──
-  await page.goto(`${BASE}/app/history`, { waitUntil: "networkidle", timeout: 30000 });
-  await page.waitForSelector(".leaflet-container", { timeout: 15000 });
-  check(true, "history: leaflet-container rendert");
-  const vehicleSelect = page.locator("select").first();
-  check((await vehicleSelect.count()) === 1, "history: voertuig-select aanwezig");
-  const options = await vehicleSelect.locator("option").count();
-  if (options > 1) {
-    await vehicleSelect.selectOption({ index: 1 });
-    await page.waitForTimeout(1200);
-    // Lege trail is geldig (test-DB heeft voertuigen zonder punten);
-    // wél mag er geen foutmelding zijn na het laden.
-    const trailInfo = await page.locator("text=punten geladen").count();
-    const err = await page.locator("text=Trail laden mislukt, text=Netwerkfout").count();
-    check(err === 0, "history: geen trail-foutmelding na selectie");
-    check(trailInfo >= 0, "history: trail-load afgerond");
+  // Geschiedenispaneel (uitgebreide details) verschijnt bij voertuigselectie.
+  // Het zaaien hierboven garandeert een voertuig met positie; selecteer dat.
+  const seededRow = page.locator("aside li").filter({ hasText: seedName }).first();
+  // Gewacht: HistoryPanel laadt /api/ingest/sources asynchroon — wacht tot de
+  // gezaaide regel zichtbaar is (dev is langzamer; geen valse negatief).
+  await seededRow.waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
+  if ((await seededRow.count()) > 0) {
+    await seededRow.click();
+    await page.waitForTimeout(800);
+    check((await page.locator("text=Geschiedenis").count()) > 0, "map: geschiedenispaneel verschijnt bij selectie");
+    check((await page.locator("text=Laatste uur").count()) > 0, "map: tijdfilters aanwezig");
+    check((await page.locator("text=Weergave opslaan").count()) > 0, "map: opslaan-knop aanwezig");
   } else {
-    console.log("SKIP: history geen voertuigen met data in test-DB");
+    check(false, "map: gezaaid voertuig zichtbaar in lijst");
   }
 
+  // Zoekbalk werkt (typ → resultaten of nette fout). Wacht op het element
+  // zelf (debounce 450ms + externe geocode ~0,5–2s) i.p.v. een vaste timer.
+  await search.fill("Haaksbergen");
+  const resultsOrError = await page
+    .locator(
+      'ul[role="listbox"], div:has-text("Geen resultaten"), div:has-text("Netwerkfout")'
+    )
+    .first()
+    .waitFor({ state: "visible", timeout: 10_000 })
+    .then(() => 1)
+    .catch(() => 0);
+  check(resultsOrError > 0, "map: zoekactie toont resultaten/foutmelding");
+
+  // ── (Historie: op /app/map — HistoryPanel bij voertuigselectie; paneelfilterchecks hierboven) ──
+  // (Verouderde /app/history-sectie is verwijderd — de pagina is uit de app
+  // verwijderd; functionaliteit is verplaatst naar het HistoryPanel.)
+
   // ── Geofences (PolygonEditor) — kaart verschijnt pas in teken-/weergavemodus ──
-  await page.goto(`${BASE}/app/geofences`, { waitUntil: "networkidle", timeout: 30000 });
+  await page.goto(`${BASE}/app/geofences`, { waitUntil: "load", timeout: 30000 });
   const newFenceBtn = page.locator('button:has-text("+ Nieuwe geofence")');
-  if ((await newFenceBtn.count()) > 0) {
+  // Wacht op hydratatie (de knop rendert client-side) — met waitUntil:"load"
+  // keert goto terug vóór React klaar is; direct tellen geeft vals-negatief.
+  const btnVisible = await newFenceBtn
+    .first()
+    .waitFor({ timeout: 15000 })
+    .then(() => true)
+    .catch(() => false);
+  if (btnVisible) {
     await newFenceBtn.click();
+    // Kaart staat standaard verborgen — eerst tonen
+    const showMapBtn = page.locator('button:has-text("📍 Kaart tonen")');
+    check((await showMapBtn.count()) > 0, "geofences: kaart-tonen-knop aanwezig");
+    await showMapBtn.first().click();
     await page.waitForSelector(".leaflet-container", { timeout: 15000 });
-    check(true, "geofences: polygon-editor rendert na openen tekenmodus");
-    const drawInfo = await page.locator("text=Klik op de kaart om punten te tekenen").count();
-    check(drawInfo > 0, "geofences: teken-instructie zichtbaar");
-    // Polygon tekenen: 3 klikken → "Polygon gesloten"
+    check(true, "geofences: kaart-class rendert na tonen");
+    const searchField = page.locator('input[aria-label="Plaats zoeken"]');
+    check((await searchField.count()) > 0, "geofences: zoekveld aanwezig (plaats zoeken)");
+    // Tekenmodus: klikken op de kaart lanceert punten (drawPoints in TrackingMap)
     const map = page.locator(".leaflet-container").first();
     const box = await map.boundingBox();
     if (box) {
       await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.4);
       await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.4);
       await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.6);
-      await page.waitForTimeout(400);
-      const closed = await page.locator("text=Polygon gesloten").count();
-      check(closed > 0, "geofences: 3 klikken sluit polygon");
+      await page.waitForTimeout(500);
+      const drawn = await page.locator("text=3 punten getekend").count();
+      check(drawn > 0, "geofences: 3 klikken tellen 3 punten");
+
+      // Cirkelmodus: middelpunt plaatsen → straalbediening (slider + diameter)
+      const circleBtn = page.locator('button:has-text("◉ Cirkel")');
+      if ((await circleBtn.count()) > 0) {
+        await circleBtn.first().click();
+        await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.55);
+        await page.waitForTimeout(400);
+        check(
+          (await page.locator('input[type="range"]').count()) > 0,
+          "geofences: cirkelmodus toont straal-slider"
+        );
+        check(
+          (await page.locator("text=diameter").count()) > 0,
+          "geofences: straal/diameter-weergave aanwezig"
+        );
+      } else {
+        check(false, "geofences: cirkelmodus-knop aanwezig");
+      }
     }
   } else {
     check(false, "geofences: + Nieuwe geofence-knop aanwezig (admin)");
   }
 
   // ── Locaties ──
-  await page.goto(`${BASE}/app/locations`, { waitUntil: "networkidle", timeout: 30000 });
+  await page.goto(`${BASE}/app/locations`, { waitUntil: "load", timeout: 30000 });
   await page.waitForSelector(".leaflet-container", { timeout: 15000 });
   check(true, "locations: kaart rendert");
 
   // ── Dashboard ──
-  await page.goto(`${BASE}/app`, { waitUntil: "networkidle", timeout: 30000 });
-  await page.waitForSelector(".leaflet-container", { timeout: 15000 });
-  check(true, "dashboard: kaart rendert");
+  // Kaart/voertuigenlijst zijn bewust van het dashboard gehaald (gebruikers-
+  // verzoek); het dashboard toont nu KPI's + bento in plaats van een kaart.
+  await page.goto(`${BASE}/app`, { waitUntil: "load", timeout: 30000 });
+  await page.waitForSelector("text=Dashboard", { timeout: 15000 });
+  check(true, "dashboard: rendert (zonder kaart — KPI + bento)");
 
   // Geen page-errors (React-crashes e.d.)
   check(consoleErrors.length === 0, `geen pageerrors${consoleErrors.length ? `: ${consoleErrors.join(" | ")}` : ""}`);
+
+  // Zaaisel opruimen (testvoertuig definitief verwijderen)
+  try {
+    if (seedVehicleId) {
+      const api = process.env.BASE_URL ?? "http://localhost:3000";
+      const email = process.env.ADMIN_EMAIL ?? "admin@gps.local";
+      const pass = process.env.ADMIN_PASSWORD ?? "Admin123!";
+      const login = await fetch(`${api}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier: email, password: pass }),
+      });
+      const cookie = login.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+      await fetch(`${api}/api/vehicles/${seedVehicleId}`, { method: "DELETE", headers: { Cookie: cookie } });
+      await fetch(`${api}/api/vehicles/${seedVehicleId}?permanent=true&confirm=true`, { method: "DELETE", headers: { Cookie: cookie } }).catch(() => {});
+    }
+  } catch {
+    // opruimen is nice-to-have
+  }
 
   await browser.close();
   console.log(failures === 0 ? "\nALLE MAP-SMOKES GESLAAGD" : `\n${failures} MISLUKT`);

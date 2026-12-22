@@ -19,6 +19,10 @@ export async function POST(_req: NextRequest, { params }: Params) {
   if (!source || source.deletedAt) {
     return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
   }
+  // Tenancy (B10): alleen eigenaar of admin mag dupliceren.
+  if (auth.user.role !== "admin" && source.createdById !== auth.user.id) {
+    return NextResponse.json({ error: "Geen toegang tot deze route" }, { status: 403 });
+  }
 
   const copy = await prisma.$transaction(async (tx) => {
     const created = await tx.route.create({

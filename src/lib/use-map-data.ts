@@ -7,16 +7,20 @@
 // unmount (AbortController).
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  applyVehiclePosition,
   parseGeofences,
   toMapLocations,
   type VehicleSourceRow,
 } from "./map-data";
+import { useRealtimeConnected, useRealtimePositions } from "./use-realtime";
 import type { MapZone, MapLocation } from "@/components/tracking-map";
 
 type PollState<T> = {
   data: T | null;
   error: string | null;
   reload: () => void;
+  /** Past de huidige data aan zonder fetch (bv. live SSE-update). */
+  merge: (fn: (prev: T) => T) => void;
 };
 
 /** Voert periodiek (of eenmalig bij intervalMs=null) een fetcher uit.
@@ -65,7 +69,10 @@ function usePoll<T>(
   }, [intervalMs, tick]);
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
-  return { data, error, reload };
+  const merge = useCallback((fn: (prev: T) => T) => {
+    setData((prev) => (prev ? fn(prev) : prev));
+  }, []);
+  return { data, error, reload, merge };
 }
 
 async function getJson(res: Response, what: string): Promise<unknown> {
@@ -74,9 +81,10 @@ async function getJson(res: Response, what: string): Promise<unknown> {
 }
 
 /** Live voertuigbronnen uit /api/ingest/sources (standaard elke 5s).
- * intervalMs = null → eenmalig laden (bijv. historie-pagina). */
+ * intervalMs = null → eenmalig laden (bijv. historie-pagina).
+ * Live-updates komen via SSE; polling blijft fallback met tragere interval. */
 export function useIngestSources(intervalMs: number | null = 5000) {
-  const { data, error, reload } = usePoll<VehicleSourceRow[]>(
+  const { data, error, reload, merge } = usePoll<VehicleSourceRow[]>(
     async (signal) => {
       const res = await fetch("/api/ingest/sources", {
         cache: "no-store",
@@ -87,14 +95,16 @@ export function useIngestSources(intervalMs: number | null = 5000) {
       };
       return d.sources ?? [];
     },
-    intervalMs
+    useRealtimeFallbackInterval(intervalMs)
   );
+  useRealtimePositions((u) => merge((prev) => applyVehiclePosition(prev, u)));
   return { sources: data ?? [], error, reload };
 }
 
-/** Voertuiglijst uit /api/vehicles (dashboard; bevat personen/kenteken). */
+/** Voertuiglijst uit /api/vehicles (dashboard; bevat personen/kenteken).
+ * `loading` = nog nooit een resultaat (data én error nog null). */
 export function useVehicleList(intervalMs: number | null = 10_000) {
-  const { data, error, reload } = usePoll<VehicleSourceRow[]>(
+  const { data, error, reload, merge } = usePoll<VehicleSourceRow[]>(
     async (signal) => {
       const res = await fetch("/api/vehicles", { cache: "no-store", signal });
       const d = (await getJson(res, "Voertuigen")) as {
@@ -102,15 +112,55 @@ export function useVehicleList(intervalMs: number | null = 10_000) {
       };
       return d.vehicles ?? [];
     },
-    intervalMs
+    useRealtimeFallbackInterval(intervalMs)
   );
-  return { vehicles: data ?? [], error, reload };
+  useRealtimePositions((u) => merge((prev) => applyVehiclePosition(prev, u)));
+  return { vehicles: data ?? [], loading: data == null && !error, error, reload };
+}
+
+/** Zodra er een live SSE-verbinding staat wordt er trager gepolld (fallback);
+ * bij verlies van de verbinding keert de normale interval direct terug. */
+function useRealtimeFallbackInterval(intervalMs: number | null): number | null {
+  const connected = useRealtimeConnected();
+  if (intervalMs == null) return null;
+  return connected ? Math.max(intervalMs, 60_000) : intervalMs;
 }
 
 export type MapLayers = {
   zones: MapZone[];
   locations: MapLocation[];
 };
+
+export type OverviewData = {
+  totalVehicles: number;
+  online: number;
+  offline: number;
+  moving: number;
+  stationary: number;
+  openEvents: number;
+  openTasks: number;
+  unreadNotifications: number;
+  recentEvents: {
+    id: string;
+    vehicleName: string;
+    ruleName: string;
+    severity: string;
+    status: string;
+    startTime: string;
+    measuredValue: number | null;
+  }[];
+  serverTime: string;
+};
+
+/** Dashboard-overzicht uit /api/overview (KPI's + recente events). */
+export function useOverview(intervalMs: number | null = 15_000) {
+  const { data, error, reload } = usePoll<OverviewData | null>(async (signal) => {
+    const res = await fetch("/api/overview", { cache: "no-store", signal });
+    const d = (await getJson(res, "Overzicht")) as OverviewData;
+    return d;
+  }, intervalMs);
+  return { overview: data, loading: data == null && !error, error, reload };
+}
 
 /** Kaartlagen: actieve geofences + beheerde locaties in één poll.
  * Bij fout in één van beide blijft de vorige laadstand staan + error. */

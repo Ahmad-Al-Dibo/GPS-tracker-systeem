@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
   }
 
   const link = await prisma.vehiclePerson.create({
-    data: { vehicleId, personId },
+    data: { vehicleId, personId, since: new Date() },
   });
 
   return NextResponse.json({ ok: true, linkId: link.id }, { status: 201 });

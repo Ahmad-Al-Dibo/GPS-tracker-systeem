@@ -1,5 +1,8 @@
 # Beslissing 003 — Alleen laatste locatie per worker in MVP
 
+> **SUPERSEDED** — de historie wordt volledig bewaard in `IngestPoint`; dit
+> besluit hoort bij het MVP-v2-tijdperk. Zie `docs/STATUS.md`.
+
 **Datum:** 2026-10-10  
 **Status:** vastgelegd  
 **Context:** Admin-dashboard toont actuele positie. Volledige GPS-geschiedenis/routes zijn fase 6.

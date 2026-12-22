@@ -8,6 +8,11 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+  // Shadow-database voor `migrate dev`: de automatisch aangemaakte shadow
+  // krijgt de server-default WIN1252 (emoji's in migraties falen dan); deze
+  // expliciete UTF8-shadow (aangemaakt met -T template0 --encoding=UTF8)
+  // voorkomt dat. Niet nodig voor deploy/production.
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
 }
 
 // ─── Enums ──────────────────────────────────────────────
@@ -28,6 +33,16 @@ enum Severity {
   info
   warning
   critical
+}
+
+/// Operationele levenscyclus van een voertuig (feature 4.1) — naast de
+/// signaalstatus (recent/stale/offline): wáárom een voertuig stilstaat.
+enum OperationalStatus {
+  in_bedrijf
+  onderhoud
+  stilgezet
+  afgeschreven
+  beschikbaar
 }
 
 enum TaskStatus {
@@ -76,6 +91,16 @@ enum RuleLogic {
 
 enum NotificationChannel {
   in_app
+  email
+  webhook
+  push
+}
+
+/// Status van een kanaal-verzending (dispatch-layer, feature 4.6)
+enum DeliveryStatus {
+  pending
+  sent
+  failed
 }
 
 enum JobRunStatus {
@@ -95,6 +120,13 @@ enum DeviceType {
   SOFTWARE
 }
 
+enum CategoryScope {
+  vehicle
+  person
+  tracker
+  history
+}
+
 // ─── Users & Auth (bestaand, uitgebreid) ────────────────
 
 model User {
@@ -106,7 +138,16 @@ model User {
   isActive     Boolean  @default(true) @map("is_active")
   createdAt    DateTime @default(now()) @map("created_at")
 
-  session       Session?
+  // Twee-factor-authenticatie (TOTP): secret wordt pas bewaard ná verificatie
+  // (tot die tijd staat het pending in de setup-flow), enabled zet de login
+  // tweede stap aan, backup-codes zijn SHA-256-hashes van eenmalige codes.
+  totpSecret      String?   @map("totp_secret")
+  totpEnabled     Boolean   @default(false) @map("totp_enabled")
+  totpBackupCodes String[]  @default([]) @map("totp_backup_codes")
+
+  // Meerdere sessies per gebruiker (max5, zie MAX_SESSIONS_PER_USER) —
+  // vandaar een one-to-many i.p.v. de eerdere "één sessie"-relatie.
+  sessions     Session[]
   apiKeys       ApiKey[]
   sources       IngestSource[]
   eventsAssigned Event[]     @relation("AssignedUser")
@@ -114,18 +155,30 @@ model User {
   tasksAssigned Task[]       @relation("TaskAssignee")
   auditLogs     AuditLog[]
   notifications Notification[]
+  notificationPreference NotificationPreference?
+  pushSubscriptions PushSubscription[]
+  reportSchedules ReportSchedule[]
+  fuelEntriesCreated FuelEntry[]
   personsDeleted Person[]    @relation("PersonDeletedBy")
+  uploadedDocuments Document[] @relation("DocumentUploadedBy")
+  savedHistoryViews SavedHistoryView[]
   vehiclesDeleted IngestSource[] @relation("VehicleDeletedBy")
   locationsCreated ManagedLocation[] @relation("LocationCreatedBy")
   routesCreated   Route[]       @relation("RouteCreatedBy")
   devicesOwned    GpsDevice[]
+  categories      Category[]
 
   @@map("users")
 }
 
 model Session {
   id              String    @id @default(uuid()) @db.Uuid
-  userId          String    @unique @map("user_id") @db.Uuid
+  // Geen unieke constraint op userId: meerdere apparaten mogen tegelijk
+  // ingelogd zijn (max5, zie createSession). Lookups gaan op id.
+  userId          String    @map("user_id") @db.Uuid
+  /// LEGACY (B16): alleen bij creatie geschreven, nooit bijgewerkt — de
+  /// sliding expiration in src/proxy.ts gebruikt `expiresAt`. Kolom blijft
+  /// staan (verwijderen = schema-migratie); niet meer gebruiken.
   lastHeartbeatAt DateTime? @map("last_heartbeat_at")
   expiresAt       DateTime  @map("expires_at")
   revokedAt       DateTime? @map("revoked_at")
@@ -133,6 +186,7 @@ model Session {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([userId])
   @@map("sessions")
 }
 
@@ -142,6 +196,9 @@ model ApiKey {
   keyHash     String    @unique @map("key_hash")
   keyPrefix   String    @map("key_prefix")
   label       String    @default("Default")
+  /// Scopes voor de publieke API v1 (feature 4.9), bv. ["vehicles:read"].
+  /// Leeg = geen toegang tot /api/v1.
+  scopes      String[]  @default([])
   isActive    Boolean   @default(true) @map("is_active")
   createdAt   DateTime  @default(now()) @map("created_at")
   lastUsedAt  DateTime? @map("last_used_at")
@@ -183,6 +240,13 @@ model IngestSource {
   totalDistanceKm Float?  @map("total_distance_km")  /// Totale gereden afstand
   vehicleGroup   String?  @map("vehicle_group")
   isActive       Boolean  @default(true) @map("is_active")
+  /// Operationele status (feature 4.1): in_bedrijf (default) · onderhoud ·
+  /// stilgezet · afgeschreven · beschikbaar — onafhankelijk van signaalstatus.
+  operationalStatus OperationalStatus @default(in_bedrijf) @map("operational_status")
+  /// APK-vervaldatum, opgehaald bij de RDW (feature 4.13) of handmatig.
+  apkExpiresAt     DateTime? @map("apk_expires_at")
+  /// Brandstof-omschrijving uit de RDW (bijv. "Benzine", "Elektrisch").
+  fuelType         String?   @map("fuel_type")
   notes          String?
 
   // ── Tracker-gegevens (US-05) ──
@@ -235,6 +299,14 @@ model IngestSource {
   tasks    Task[]
   persons  VehiclePerson[]
   devices  GpsDevice[]
+  vehicleCategories VehicleCategory[]
+  trackerCategories TrackerSourceCategory[]
+  maintenanceSchedules MaintenanceSchedule[]
+  fuelEntries FuelEntry[]
+  trips Trip[]
+  /// SampledAt van het laatst door de trip-check verwerkte GPS-punt
+  /// (anker voor de idempotente ritdetectie, feature 4.3).
+  lastTripAt  DateTime? @map("last_trip_at")
 
   @@index([ownerUserId])
   @@index([vehicleGroup])
@@ -266,9 +338,33 @@ model Person {
 
   deletedByUser User? @relation("PersonDeletedBy", fields: [deletedBy], references: [id], onDelete: SetNull)
   vehicles VehiclePerson[]
+  categories PersonCategory[]
 
   @@index([deletedAt])
   @@map("persons")
+}
+
+/// Bijlagen (foto's + documenten) bij voertuigen/personen (Phase 3).
+/// Bestandsbytes staan op schijf (UPLOAD_DIR), dit is alleen metadata.
+model Document {
+  id           String   @id @default(uuid()) @db.Uuid
+  /// "vehicle" (IngestSource) | "person" (Person)
+  entityType   String   @map("entity_type")
+  entityId     String   @map("entity_id") @db.Uuid
+  /// "photo" (avatar/weergave) | "document" (download)
+  kind         String   @default("document")
+  originalName String   @map("original_name")
+  /// Unieke bestandsnaam onder UPLOAD_DIR/<entityType>/<entityId>/
+  storedName   String   @map("stored_name")
+  mimeType     String   @map("mime_type")
+  sizeBytes    Int      @map("size_bytes")
+  uploadedBy   String?  @map("uploaded_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  uploadedByUser User? @relation("DocumentUploadedBy", fields: [uploadedBy], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@map("documents")
 }
 
 /// Many-to-many: personen ↔ voertuigen (US-07)
@@ -277,12 +373,105 @@ model VehiclePerson {
   vehicleId String   @map("vehicle_id") @db.Uuid
   personId  String   @map("person_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at")
+  /// Vanaf-wanneer deze persoon als bestuurder geldt (feature 4.5) —
+  /// basis voor "chauffeur van deze rit"-toerekening zodra ritdetectie er is.
+  since     DateTime? @map("since")
 
   vehicle IngestSource @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
   person  Person       @relation(fields: [personId], references: [id], onDelete: Cascade)
 
   @@unique([vehicleId, personId])
   @@map("vehicle_persons")
+}
+
+model Category {
+  id          String        @id @default(uuid()) @db.Uuid
+  ownerUserId String        @map("owner_user_id") @db.Uuid
+  scope       CategoryScope
+  name        String
+  iconEmoji   String        @default("📁") @map("icon_emoji")
+  description String?
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  owner                  User                     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  vehicleItems           VehicleCategory[]
+  personItems            PersonCategory[]
+  trackerSourceItems     TrackerSourceCategory[]
+  trackerDeviceItems     TrackerDeviceCategory[]
+  historyItems           SavedHistoryView[]
+
+  @@unique([ownerUserId, scope, name])
+  @@index([ownerUserId, scope])
+  @@map("categories")
+}
+
+/// Opgeslagen geschiedenisweergaven (kaart → geschiedenis): naam + voertuig +
+/// tijdsvenster, optioneel georganiseerd in een categorie (scope=history).
+model SavedHistoryView {
+  id          String    @id @default(uuid()) @db.Uuid
+  ownerUserId String    @map("owner_user_id") @db.Uuid
+  categoryId  String?   @map("category_id") @db.Uuid
+  name        String
+  vehicleId   String    @map("vehicle_id") @db.Uuid
+  fromTime    DateTime  @map("from_time")
+  toTime      DateTime  @map("to_time")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  owner    User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([ownerUserId])
+  @@index([categoryId])
+  @@map("saved_history_views")
+}
+
+model VehicleCategory {
+  categoryId String @map("category_id") @db.Uuid
+  vehicleId  String @map("vehicle_id") @db.Uuid
+
+  category Category     @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  vehicle  IngestSource @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@id([categoryId, vehicleId])
+  @@index([vehicleId])
+  @@map("vehicle_categories")
+}
+
+model PersonCategory {
+  categoryId String @map("category_id") @db.Uuid
+  personId   String @map("person_id") @db.Uuid
+
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  person   Person   @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@id([categoryId, personId])
+  @@index([personId])
+  @@map("person_categories")
+}
+
+model TrackerSourceCategory {
+  categoryId String @map("category_id") @db.Uuid
+  trackerId  String @map("tracker_id") @db.Uuid
+
+  category Category     @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  tracker  IngestSource @relation(fields: [trackerId], references: [id], onDelete: Cascade)
+
+  @@id([categoryId, trackerId])
+  @@index([trackerId])
+  @@map("tracker_source_categories")
+}
+
+model TrackerDeviceCategory {
+  categoryId String @map("category_id") @db.Uuid
+  deviceId   String @map("device_id") @db.Uuid
+
+  category Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  device   GpsDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@id([categoryId, deviceId])
+  @@index([deviceId])
+  @@map("tracker_device_categories")
 }
 
 model IngestPoint {
@@ -359,6 +548,11 @@ model GpsDevice {
   lastSpeedMps    Float?    @map("last_speed_mps")
   lastFixAt       DateTime? @map("last_fix_at")       /// Laatste geldige GNSS-fix
   lastRecordCount Int       @default(0) @map("last_record_count")
+  /// Laatst ontvangen AVL-record als JSON {receivedAt, timestamp, latitude,
+  /// longitude, speedMps, altitude, heading, satellites, hasFix}. Wordt ook
+  /// bijgewerkt als het apparaat nog NIET aan een voertuig is gekoppeld, zodat
+  /// de beheerder het nieuw ontdekte apparaat toch kan beoordelen.
+  lastRecord      Json?     @map("last_record")
 
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
@@ -367,6 +561,7 @@ model GpsDevice {
   vehicle IngestSource? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
   owner   User?         @relation(fields: [ownerUserId], references: [id], onDelete: SetNull)
   points  IngestPoint[]
+  trackerCategories TrackerDeviceCategory[]
 
   @@index([vehicleId])
   @@index([status])
@@ -415,6 +610,11 @@ model Rule {
 
   /// Notificatie
   notifyInApp Boolean @default(true) @map("notify_in_app")
+  /// Kanalen voor meldingen bij overtredingen (feature 4.6); in_app = standaard.
+  /// Bijv. ["in_app","email"] of ["in_app","webhook"].
+  notifyChannels String[] @default(["in_app"]) @map("notify_channels")
+  /// Eigen meldingstekst (leeg = standaardbericht); placeholder {vehicle}
+  notificationMessage String? @map("notification_message")
 
   /// Acties
   createEvent Boolean @default(true) @map("create_event")
@@ -477,6 +677,7 @@ model Event {
   assignee User?        @relation("AssignedUser", fields: [assignedUserId], references: [id], onDelete: SetNull)
   points   EventPoint[]
   tasks    Task[]
+  notifications Notification[]
 
   @@index([vehicleId, startTime])
   /// Retention filtert status IN (…) AND createdAt < cutoff — composite
@@ -513,6 +714,10 @@ model Geofence {
   /// Polygon-coördinaten als JSON-array [[lat,lon],...]
   coordinates String   /// JSON string van [[lat,lon],...]
   isActive    Boolean  @default(true)
+  /// Eigen meldingstekst die bij betreden/verlaten als notificatie verschijnt.
+  notificationMessage String? @map("notification_message")
+  notifyOnEnter      Boolean  @default(true) @map("notify_on_enter")
+  notifyOnExit       Boolean  @default(false) @map("notify_on_exit")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
@@ -546,11 +751,198 @@ model Task {
   event    Event?        @relation(fields: [eventId], references: [id], onDelete: SetNull)
   creator  User          @relation("TaskCreator", fields: [creatorId], references: [id])
   assignee User?         @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  validations TaskValidation[]
 
   @@index([status])
   @@index([assigneeId])
   @@index([status, dueDate])
   @@map("tasks")
+}
+
+/// Validatie op een taak — bv. "auto moet om HH:mm op locatie zijn, anders melding"
+model TaskValidation {
+  id       String  @id @default(uuid()) @db.Uuid
+  taskId   String  @map("task_id") @db.Uuid
+  enabled  Boolean @default(true)
+  /// Situatie-type; nu "location_at_time" (voertuig moet op locatie zijn)
+  type     String  @default("location_at_time")
+  /// Controletijd "HH:mm" (op de vervaldatum van de taak; zonder datum dagelijks)
+  atTime   String? @map("at_time")
+  /// Oorspronkelijk adres (bv. "Karel Doormanstraat 59, Haaksbergen")
+  address  String?
+  latitude  Float?
+  longitude Float?
+  /// Geocode-uitkomst: valid | invalid | none
+  geocodeStatus String @default("none") @map("geocode_status")
+  geocodeLabel  String? @map("geocode_label")
+  /// Eigen meldingstekst (leeg = automatisch bericht); placeholder {vehicle}
+  message   String?
+  /// Toegestane afstand in meters
+  radiusM   Int     @default(150) @map("radius_m")
+  /// Evaluatie (idempotent)
+  checkedAt DateTime? @map("checked_at")
+  lastResult String?  @map("last_result") /// ok | violated
+  violatedNotifiedAt DateTime? @map("violated_notified_at")
+
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([enabled, atTime])
+  @@map("task_validations")
+}
+
+// ─── Onderhoud (feature 4.2) ─────────────────────────────
+
+/// Onderhoudsregel per voertuig: "olie vissen elke 15.000 km", "banden elke
+/// 12 maanden". De job (lib/jobs/maintenance-check) markeert naderend/overdue
+/// en maakt automatisch een taak + melding (idempotent via notifiedAt).
+model MaintenanceSchedule {
+  id         String   @id @default(uuid()) @db.Uuid
+  vehicleId  String   @map("vehicle_id") @db.Uuid
+  /// Vrij label, bv. "Olie vissen", "APK", "Banden vervangen"
+  type       String
+  /// Interval in km (volgende keer = km-stand bij beurt + interval)
+  intervalKm Float?   @map("interval_km")
+  /// Interval in dagen
+  intervalDays Int?   @map("interval_days")
+  /// Volgende vervaldatum in km-stand
+  nextDueKm  Float?   @map("next_due_km")
+  /// Volgende vervaldatum in tijd
+  nextDueAt  DateTime? @map("next_due_at")
+  /// Laatste keer "gedaan" geregistreerd
+  lastDoneAt DateTime? @map("last_done_at")
+  /// Wanneer de job voor het laatst taak+melding maakte (idempotentie;
+  /// na "gedaan" weer null → volgende cyclus meldt opnieuw)
+  notifiedAt DateTime? @map("notified_at")
+  enabled    Boolean  @default(true)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  vehicle IngestSource @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([vehicleId])
+  @@map("maintenance_schedules")
+}
+
+// ─── Meldcentrale (feature 4.6) ─────────────────────────
+/// Één verzending via één kanaal (email/webhook) — de dispatch-job verwerkt
+/// pending-rijen met backoff tot ze verzonden zijn of definitief falen.
+model NotificationChannelDelivery {
+  id        String            @id @default(uuid()) @db.Uuid
+  channel   NotificationChannel
+  /// Doel: e-mailadres (email) of webhook-URL (webhook) — inspectie/audit.
+  target    String
+  title     String
+  body      String?
+  severity  Severity          @default(info)
+  /// Extra velden voor de webhook-payload (JSON-string, bv. voertuignaam).
+  meta      Json?
+  /// Koppeling met het oorspronkelijke event (escalatie-idempotentie).
+  eventId   String?           @map("event_id") @db.Uuid
+  /// Dedupe-sleutel: identieke melding binnen het venster → één verzending.
+  dedupeKey String?           @map("dedupe_key")
+  status    DeliveryStatus    @default(pending)
+  attempts  Int               @default(0)
+  lastError String?           @map("last_error")
+  sentAt    DateTime?         @map("sent_at")
+  /// Vroegst volgende poging (backoff door de dispatch-job).
+  nextAttemptAt DateTime     @default(now()) @map("next_attempt_at")
+  createdAt DateTime          @default(now()) @map("created_at")
+  updatedAt DateTime          @updatedAt @map("updated_at")
+
+  @@index([status, nextAttemptAt])
+  @@index([dedupeKey, createdAt])
+  @@map("notification_channel_deliveries")
+}
+
+// ─── Rapportplanning (feature 4.10) ──────────────────────
+
+/// Gepland rapport: periodiek CSV genereren (venster van `periodDays`),
+/// opslaan als document en versturen naar `recipients`. Idempotent per
+/// lokale dag via lastRunAt.
+model ReportSchedule {
+  id       String  @id @default(uuid()) @db.Uuid
+  /// Vrij label (leeg = de titel van het rapporttype)
+  name     String?
+  /// Rapporttype: events | activity | availability | distances | tasks
+  type     String
+  /// Weekdagen 0 (zo) – 6 (za) in de org-timezone
+  weekdays Int[]    @map("weekdays")
+  /// Vast tijdstip "HH:mm"
+  time     String
+  /// E-mailadressen (leeg = alleen opslaan, niet versturen)
+  recipients String[]
+  /// Rapportperiode in dagen: venster van (nu − periodDays) t/m nu
+  periodDays Int    @default(7) @map("period_days")
+  enabled  Boolean @default(true)
+  createdBy String  @map("created_by") @db.Uuid
+  /// Laatste uitvoering — max één keer per lokale dag (idempotentie)
+  lastRunAt DateTime? @map("last_run_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  creator User @relation(fields: [createdBy], references: [id], onDelete: Cascade)
+
+  @@index([enabled, lastRunAt])
+  @@map("report_schedules")
+}
+
+// ─── Brandstof (feature 4.4) ────────────────────────────
+
+/// Tankbeurt (handmatig spoor) — basis voor verbruik per 100 km en
+/// brandstofkosten per periode.
+model FuelEntry {
+  id         String   @id @default(uuid()) @db.Uuid
+  vehicleId  String   @map("vehicle_id") @db.Uuid
+  /// Getankte liters
+  liters     Float
+  /// Totale kosten in euro's (null = onbekend)
+  price      Float?
+  /// Km-stand bij het tanken
+  km         Float
+  /// Tijdstip van de tankbeurt
+  at         DateTime
+  note       String?
+  createdBy  String   @map("created_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  vehicle IngestSource @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  creator User         @relation(fields: [createdBy], references: [id])
+
+  @@index([vehicleId, at])
+  @@map("fuel_entries")
+}
+
+// ─── Ritdetectie (feature 4.3) ──────────────────────────
+
+/// Automatisch gedetecteerde rit. Open = rijdt nog (endedAt null);
+/// de trip-check job sluit hem na MAX_TIME_GAP_S stilstand.
+model Trip {
+  id          String    @id @default(uuid()) @db.Uuid
+  vehicleId   String    @map("vehicle_id") @db.Uuid
+  startedAt   DateTime  @map("started_at")
+  endedAt     DateTime? @map("ended_at")
+  /// Afgelegde afstand in meters binnen de rit
+  distanceM   Float     @default(0) @map("distance_m")
+  durationS   Int?      @map("duration_s")
+  maxSpeedKmh Float?    @map("max_speed_kmh")
+  startLat    Float?    @map("start_lat")
+  startLon    Float?    @map("start_lon")
+  endLat      Float?    @map("end_lat")
+  endLon      Float?    @map("end_lon")
+  /// Laatste keer dat er écht beweging was in de rit — sluitingsmoment
+  /// en stilstand-timer (MAX_TIME_GAP_S vanaf dit punt).
+  lastMovingAt DateTime? @map("last_moving_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  vehicle IngestSource @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([vehicleId, startedAt])
+  @@index([endedAt])
+  @@map("trips")
 }
 
 // ─── Notifications ──────────────────────────────────────
@@ -564,12 +956,63 @@ model Notification {
   isRead    Boolean            @default(false) @map("is_read")
   eventId   String?            @map("event_id") @db.Uuid
   channel   NotificationChannel @default(in_app)
+  /// Dedupe-sleutel (bv. "rule:<id>:vehicle:<id>") — identieke meldingen binnen
+  /// het dedupe-venster komen op één rij met een teller (zie rules/events.ts).
+  dedupeKey   String?   @map("dedupe_key")
+  /// Hoe vaak dezelfde melding binnen het venster binnenkwam (1 = normaal).
+  dedupeCount Int       @default(1) @map("dedupe_count")
+  /// Laatste keer dat de melding binnenkwam (tijdstip van de laatste teller+1).
+  lastSeenAt  DateTime? @map("last_seen_at")
+  /// Archief (inbox 2.0): gearchiveerde meldingen staan buiten de inbox.
+  archived    Boolean   @default(false) @map("archived")
   createdAt DateTime           @default(now()) @map("created_at")
+
+  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event Event? @relation(fields: [eventId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isRead])
+  @@index([userId, archived, createdAt])
+  @@index([userId, dedupeKey, createdAt])
+  @@map("notifications")
+}
+
+/// Per-gebruiker voorkeuren voor de meldingen-inbox (feature 4.12):
+/// minimum-severity en stil-uren voor info-meldingen.
+model NotificationPreference {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @unique @map("user_id") @db.Uuid
+  /// Alleen meldingen vanaf deze severity aanmaken (info < warning < critical).
+  minSeverity Severity @default(info) @map("min_severity")
+  /// Stil-uren (lokaal, 0–23): binnen dit venster worden INFO-meldingen
+  /// gesmoord. Beide null = stil-uren uit.
+  quietHoursStart Int? @map("quiet_hours_start")
+  quietHoursEnd   Int? @map("quiet_hours_end")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([userId, isRead])
-  @@map("notifications")
+  @@map("notification_preferences")
+}
+
+/// Browser-push subscription (feature 4.7) — Web Push via VAPID.
+model PushSubscription {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  /// Unieke endpoint van de push-service (browser-leverancier).
+  endpoint  String   @unique
+  /// ECDH-sleutel (p256dh) en auth-secret van de subscription (base64url).
+  p256dh    String
+  auth      String
+  /// Optioneel: browser/OS voor beheerweergave.
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at")
+  lastUsedAt DateTime? @map("last_used_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("push_subscriptions")
 }
 
 // ─── Settings ───────────────────────────────────────────
@@ -590,6 +1033,26 @@ model Settings {
   /// Download-URL van de mobiele tracker-app (leeg = niet gepubliceerd;
   /// de website toont dan GEEN fake downloadlink).
   appDownloadUrl     String? @map("app_download_url")
+
+  // ── Meldcentrale (feature 4.6) ──
+  /// Webhook-URL voor escalaties/kanaal "webhook" (leeg = uit).
+  webhookUrl         String? @map("webhook_url")
+  /// HMAC-secret voor webhook-signatures (niet leesbaar via GET).
+  webhookSecret      String? @map("webhook_secret")
+  /// Escalatie: critical-events die na X minuten nog niet erkend zijn →
+  /// webhook naar het meldsysteem. 0 = uit.
+  escalationMinutes  Int     @default(15) @map("escalation_minutes")
+
+  // ── Brandstof (feature 4.4) ──
+  /// IO-ID van het brandstofniveau-element in ioData (FMC920 AIN/IO);
+  /// null = brandstof-IO niet geconfigureerd (monitor uit).
+  fuelIoId           Int?    @map("fuel_io_id")
+
+  // ── APK-check (feature 4.14) ──
+  /// Uur waarop de dagelijkse APK-check draait (0–23, org-timezone).
+  apkCheckHour       Int     @default(7) @map("apk_check_hour")
+  /// Drempel "nadert": melding bij APK binnen X dagen.
+  apkWarnDays        Int     @default(30) @map("apk_warn_days")
 
   updatedAt DateTime @updatedAt @map("updated_at")
 

@@ -2,7 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
-import { logAudit } from "@/lib/audit";
+import { softDeleteEntity } from "@/lib/soft-delete";
 import { updateSourceSchema } from "@/lib/validation";
 
 type Params = { params: Promise<{ name: string }> };
@@ -55,18 +55,21 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Geen toegang" }, { status: 403 });
   }
 
-  if (source.deletedAt) {
-    return NextResponse.json({ error: "Staat al in de prullenbak" }, { status: 409 });
-  }
-
-  // Soft delete: record blijft in DB (prullenbak), GPS-geschiedenis behouden
-  await prisma.ingestSource.update({
-    where: { id: source.id },
-    data: { deletedAt: new Date(), deletedBy: auth.user.id },
+  // Soft delete: record blijft in DB (prullenbak), GPS-geschiedenis behouden.
+  // D5: gedeelde semantiek (409 + audit + response) in lib/soft-delete.
+  return softDeleteEntity({
+    existing: source,
+    apply: () =>
+      prisma.ingestSource.update({
+        where: { id: source.id },
+        data: { deletedAt: new Date(), deletedBy: auth.user.id },
+      }),
+    actorId: auth.user.id,
+    auditAction: "vehicle.delete",
+    targetType: "vehicle",
+    targetId: source.id,
+    auditDetail: { name: source.name, via: "ingest-sources" },
   });
-  await logAudit(auth.user.id, "vehicle.delete", "vehicle", source.id, { name: source.name, via: "ingest-sources" });
-
-  return NextResponse.json({ ok: true, softDeleted: true });
 }
 
 // GET trail
@@ -84,10 +87,28 @@ export async function GET(req: NextRequest, { params }: Params) {
   }
 
   const url = new URL(req.url);
-  const limit = Math.min(2000, Math.max(10, Number(url.searchParams.get("limit") ?? 300)));
+  const rawLimit = Number(url.searchParams.get("limit") ?? 300);
+  // Niet-numerieke waarden (bv. ?limit=abc) gaven NaN → Prisma-fout (500).
+  const limit = Number.isFinite(rawLimit) ? Math.min(2000, Math.max(10, rawLimit)) : 300;
+
+  // Tijdsvenster (geschiedenisfilter): ?from=...&to=... (ISO-datetimes).
+  const from = url.searchParams.get("from");
+  const to = url.searchParams.get("to");
+  const fromDate = from ? new Date(from) : null;
+  const toDate = to ? new Date(to) : null;
 
   const points = await prisma.ingestPoint.findMany({
-    where: { sourceId: source.id },
+    where: {
+      sourceId: source.id,
+      ...(fromDate || toDate
+        ? {
+            sampledAt: {
+              ...(fromDate && !Number.isNaN(fromDate.getTime()) ? { gte: fromDate } : {}),
+              ...(toDate && !Number.isNaN(toDate.getTime()) ? { lte: toDate } : {}),
+            },
+          }
+        : {}),
+    },
     orderBy: { sampledAt: "desc" },
     take: limit,
     select: { latitude: true, longitude: true, speedMps: true, sampledAt: true },

@@ -13,6 +13,15 @@ type Settings = {
   pointRetentionDays: number;
   notifyInApp: boolean;
   orgName: string;
+  // Meldcentrale (feature 4.6)
+  webhookUrl: string | null;
+  webhookSecretSet?: boolean;
+  escalationMinutes: number;
+  // Brandstof-IO (feature 4.4)
+  fuelIoId: number | null;
+  // APK-check (feature 4.14)
+  apkCheckHour: number;
+  apkWarnDays: number;
 };
 
 export default function SettingsPage() {
@@ -20,6 +29,9 @@ export default function SettingsPage() {
   const [me, setMe] = useState<{ role: string } | null>(null);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Secret alleen meesturen als de beheerder iets intypt (anders zou het
+  // gewist worden — de API geeft het nooit terug).
+  const [secretInput, setSecretInput] = useState("");
   // Timer bijhouden zodat hij bij unmount wordt opgeruimd (anders setState
   // na verlaten pagina).
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -62,11 +74,14 @@ export default function SettingsPage() {
 
   async function save() {
     setError(null);
-    const r = await apiRequest("/api/settings", jsonRequest("PATCH", settings));
+    const payload: Record<string, unknown> = { ...settings };
+    if (secretInput) payload.webhookSecret = secretInput;
+    const r = await apiRequest("/api/settings", jsonRequest("PATCH", payload));
     if (!r.ok) {
       setError(r.error);
       return;
     }
+    setSecretInput("");
     setSaved(true);
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
     savedTimerRef.current = setTimeout(() => setSaved(false), 2000);
@@ -171,7 +186,106 @@ export default function SettingsPage() {
             />
             In-app notificaties
           </label>
+          <label className="text-sm">
+            Escalatie critical → webhook (min)
+            <input
+              type="number"
+              min={0}
+              max={1440}
+              value={settings.escalationMinutes ?? 15}
+              onChange={(e) =>
+                setSettings({ ...settings, escalationMinutes: Number(e.target.value) })
+              }
+              disabled={!isAdmin}
+              title="Critical events die na X minuten niet erkend worden, gaan naar de webhook. 0 = uit."
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50"
+            />
+          </label>
+          <label className="text-sm sm:col-span-2">
+            Webhook-URL (meldcentrale)
+            <input
+              value={settings.webhookUrl ?? ""}
+              onChange={(e) =>
+                setSettings({ ...settings, webhookUrl: e.target.value || null })
+              }
+              disabled={!isAdmin}
+              placeholder="https://meldsysteem.example.com/hook"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50"
+            />
+          </label>
+          <label className="text-sm sm:col-span-2">
+            Webhook-secret (HMAC-handtekening)
+            <input
+              type="password"
+              value={secretInput}
+              onChange={(e) => setSecretInput(e.target.value)}
+              disabled={!isAdmin}
+              placeholder={
+                settings.webhookSecretSet
+                  ? "•••••••• (ingesteld — laat leeg om te behouden)"
+                  : "Nog niet ingesteld"
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50"
+            />
+          </label>
+          <label className="text-sm">
+            Brandstof-IO-ID (FMC920)
+            <input
+              type="number"
+              min={0}
+              max={65535}
+              value={settings.fuelIoId ?? ""}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  fuelIoId: e.target.value === "" ? null : Number(e.target.value),
+                })
+              }
+              disabled={!isAdmin}
+              title="IO-ID van het brandstofniveau-element in de GPS-zendingen; leeg = brandstofmonitor uit"
+              placeholder="bijv. 2"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50"
+            />
+          </label>
+          <label className="text-sm">
+            APK-check uitvoeren om (uur)
+            <input
+              type="number"
+              min={0}
+              max={23}
+              value={settings.apkCheckHour ?? 7}
+              onChange={(e) =>
+                setSettings({ ...settings, apkCheckHour: Number(e.target.value) })
+              }
+              disabled={!isAdmin}
+              title="Uitgevoerd in de tijdzone van de organisatie; max één keer per dag"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50"
+            />
+          </label>
+          <label className="text-sm">
+            APK-melding bij (dagen vooraf)
+            <input
+              type="number"
+              min={1}
+              max={365}
+              value={settings.apkWarnDays ?? 30}
+              onChange={(e) =>
+                setSettings({ ...settings, apkWarnDays: Number(e.target.value) })
+              }
+              disabled={!isAdmin}
+              title="Melding zodra de APK binnen dit aantal dagen vervalt; vervallen APK's worden altijd gemeld"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50"
+            />
+          </label>
         </div>
+
+        <p className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">
+          Meldcentrale: e-mail via SMTP configureer je server-side in{" "}
+          <code className="rounded bg-slate-200 px-1">.env</code> (SMTP_HOST,
+          SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM); webhook en escalatie
+          lopen via deze pagina. Verzendingen zijn te volgen onder{" "}
+          <code className="rounded bg-slate-200 px-1">/api/notifications/deliveries</code>.
+        </p>
 
         {isAdmin && (
           <div className="mt-6 flex items-center gap-3">

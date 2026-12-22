@@ -1,5 +1,8 @@
 # Beslissing 007 — Rollen: owner (CLI), dispatcher, worker
 
+> **SUPERSEDED** — het schema kent `Role = user|admin`; owner/dispatcher/worker
+> is nooit gebouwd (Plan 02 geannuleerd). Zie `docs/STATUS.md`.
+
 **Datum:** 2026-10-11  
 **Status:** vastgelegd  
 **Bron:** ontwerp §1.1, §5.3

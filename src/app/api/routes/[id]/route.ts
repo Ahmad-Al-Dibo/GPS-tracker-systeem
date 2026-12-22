@@ -9,7 +9,7 @@ import { routeCreateSchema, serializeRoute } from "@/lib/locations/routes";
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { res } = await requireAuth();
+  const { auth, res } = await requireAuth();
   if (res) return res;
 
   const { id } = await params;
@@ -19,6 +19,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
   });
   if (!route || route.deletedAt) {
     return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
+  }
+  // Tenancy (B10): alleen eigenaar of admin.
+  if (auth.user.role !== "admin" && route.createdById !== auth.user.id) {
+    return NextResponse.json({ error: "Geen toegang tot deze route" }, { status: 403 });
   }
   return NextResponse.json(serializeRoute(route));
 }
@@ -31,6 +35,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const existing = await prisma.route.findUnique({ where: { id } });
   if (!existing || existing.deletedAt) {
     return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
+  }
+  // Tenancy (B10): alleen eigenaar of admin mag wijzigen.
+  if (auth.user.role !== "admin" && existing.createdById !== auth.user.id) {
+    return NextResponse.json({ error: "Geen toegang tot deze route" }, { status: 403 });
   }
 
   const body = await req.json().catch(() => null);
@@ -93,6 +101,10 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   });
   if (!existing || existing.deletedAt) {
     return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
+  }
+  // Tenancy (B10): alleen eigenaar of admin mag verwijderen.
+  if (auth.user.role !== "admin" && existing.createdById !== auth.user.id) {
+    return NextResponse.json({ error: "Geen toegang tot deze route" }, { status: 403 });
   }
 
   // Soft delete — route-punten blijven bewaard voor herstel/audit

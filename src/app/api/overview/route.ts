@@ -28,11 +28,22 @@ export async function GET() {
       prisma.event.count({
         where: {
           status: { in: ["new", "under_review"] },
-          vehicle: { deletedAt: null },
+          // Tenancy (B2-fix): niet-admins tellen alleen events van eigen
+          // voertuigen — eerder werd het geheel geteld naast de eigen lijst.
+          vehicle: {
+            deletedAt: null,
+            ...(auth.user.role === "admin" ? {} : { ownerUserId: auth.user.id }),
+          },
         },
       }),
       prisma.task.count({
-        where: { status: { in: ["open", "in_progress", "overdue"] } },
+        where: {
+          status: { in: ["open", "in_progress", "overdue"] },
+          // Tenancy (B2-fix): eigen taken = gecreëerd óf toegewezen.
+          ...(auth.user.role === "admin"
+            ? {}
+            : { OR: [{ assigneeId: auth.user.id }, { creatorId: auth.user.id }] }),
+        },
       }),
       prisma.event.findMany({
         where: { vehicleId: { in: sourceIds } },

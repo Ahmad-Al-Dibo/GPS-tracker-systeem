@@ -4,15 +4,10 @@
 //  3. Buffered replay na herverbinden -> geen duplicaten
 //  4. Identieke batch opnieuw (ACK verloren -> device retry) -> duplicates, geen nieuwe rijen
 // Testhygiene: dynamische timestamps + eigen data en device-state opruimen.
-import { readFileSync } from "node:fs";
 import { PrismaClient } from "@prisma/client";
-try {
-  const env = readFileSync(new URL("../.env", import.meta.url), "utf8");
-  for (const line of env.split(/\r?\n/)) {
-    const m = line.match(/^([A-Z_]+)="?(.*?)"?\s*$/);
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
-  }
-} catch {}
+import { loadEnv } from "./lib/env.mjs";
+
+loadEnv(); // gedeelde .env-lader (D20)
 
 const IMEI = "868618088364708";
 const prisma = new PrismaClient();
@@ -38,6 +33,21 @@ const mk = (ts, lat, lon) => ({
   timestamp: ts, latitude: lat, longitude: lon,
   speedMps: 1, satellites: 8, priority: 0, io: [{ id: 239, value: 1 }],
 });
+
+// ── Setup: dedupe/timestamps gelden alleen bij het opslaan van punten, en dat
+// gebeurt alleen bij een aan een voertuig gekoppeld apparaat. Koppel het
+// apparaat daarom tijdelijk aan een eigen fixture-voertuig. ──
+let dev = await prisma.gpsDevice.findUnique({ where: { imei: IMEI } });
+if (!dev) {
+  dev = await prisma.gpsDevice.create({
+    data: { imei: IMEI, deviceType: "HARDWARE", status: "pending", protocol: "codec8e" },
+  });
+}
+const prevVehicleId = dev.vehicleId;
+const fixture = await prisma.ingestSource.create({
+  data: { name: `edge-fixture-${NOW}`, sourceType: "hardware", externalId: `edge-${NOW}` },
+});
+await prisma.gpsDevice.update({ where: { id: dev.id }, data: { vehicleId: fixture.id } });
 
 // 1) identieke timestamp, andere inhoud
 const r1 = await push([mk(T, 52.1, 6.1), mk(T, 52.2, 6.2)]);
@@ -78,13 +88,17 @@ check("originele GPS-timestamps bewaard",
 
 // opruimen: eigen testrecords + device-state herstellen
 for (const r of rows) await prisma.ingestPoint.delete({ where: { id: r.id } }).catch(() => {});
-const dev = await prisma.gpsDevice.findUnique({ where: { imei: IMEI } });
-if (dev) {
-  await prisma.gpsDevice.update({
-    where: { id: dev.id },
-    data: { lastFixAt: null, lastLat: null, lastLon: null, lastSpeedMps: null },
-  });
-}
+await prisma.gpsDevice.update({
+  where: { id: dev.id },
+  data: {
+    vehicleId: prevVehicleId,
+    lastFixAt: null,
+    lastLat: null,
+    lastLon: null,
+    lastSpeedMps: null,
+  },
+});
+await prisma.ingestSource.deleteMany({ where: { id: fixture.id } });
 await prisma.$disconnect();
 
 console.log(failures === 0 ? "\nWP4-INGEST-TESTS GESLAAGD" : `\n${failures} WP4-TESTS MISLUKT`);

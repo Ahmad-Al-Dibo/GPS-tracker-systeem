@@ -3,6 +3,7 @@
 // Login — GPS Manager light theme
 import { useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { ParallaxStarsBackground } from "@/components/parallax-stars";
 
 function LoginForm() {
   const router = useRouter();
@@ -17,6 +18,10 @@ function LoginForm() {
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Tweede stap: wachtwoord klopt, nu is er een verificatiecode nodig
+  const [twoFaToken, setTwoFaToken] = useState<string | null>(null);
+  const [code, setCode] = useState("");
+  const [codeLoading, setCodeLoading] = useState(false);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -33,6 +38,12 @@ function LoginForm() {
         setError(data?.error ?? "Inloggen mislukt");
         return;
       }
+      if (data?.requires2FA && data?.token) {
+        // Wachtwoord klopt → toon de verificatiecode-stap (geen sessie nog)
+        setTwoFaToken(data.token);
+        setError(null);
+        return;
+      }
       router.push(callbackUrl);
       router.refresh();
     } catch {
@@ -40,6 +51,88 @@ function LoginForm() {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function onVerify(e: React.FormEvent) {
+    e.preventDefault();
+    if (!twoFaToken) return;
+    setCodeLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/auth/2fa/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: twoFaToken, code }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(data?.error ?? "Verificatie mislukt");
+        return;
+      }
+      router.push(callbackUrl);
+      router.refresh();
+    } catch {
+      setError("Netwerkfout");
+    } finally {
+      setCodeLoading(false);
+    }
+  }
+
+  // ── Stap2: verificatiecode (na een geslaagde wachtwoordcheck) ──
+  if (twoFaToken) {
+    return (
+      <form onSubmit={onVerify} className="space-y-4">
+        <div className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2.5 text-sm text-blue-700">
+          🔐 Je wachtwoord klopt. Voer nu de6-cijferige code uit je
+          authenticator-app in.
+        </div>
+
+        <label className="block text-sm font-medium text-slate-700">
+          Verificatiecode
+          <div className="mt-1.5 relative">
+            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">🔢</span>
+            <input
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              required
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="123456"
+              autoFocus
+              className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-3 font-mono text-base tracking-[0.3em] text-slate-900 placeholder-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+          </div>
+        </label>
+
+        <p className="text-xs text-slate-500">
+          Telefoon kwijt? Gebruik dan een van je backup-codes in plaats van de
+         6-cijferige code.
+        </p>
+
+        {error && (
+          <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{error}</p>
+        )}
+
+        <button
+          type="submit"
+          disabled={codeLoading}
+          className="login-submit w-full rounded-lg bg-blue-600 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+        >
+          {codeLoading ? "Controleren…" : "Inloggen"}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setTwoFaToken(null);
+            setCode("");
+            setError(null);
+          }}
+          className="w-full rounded-lg border border-slate-300 py-2 text-xs text-slate-600 hover:bg-slate-50"
+        >
+          Terug naar inloggen
+        </button>
+      </form>
+    );
   }
 
   return (
@@ -100,7 +193,8 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <div className="login-shell flex min-h-screen items-center justify-center p-4">
+    <ParallaxStarsBackground speed={1}>
+      <div className="login-shell flex min-h-screen items-center justify-center p-4">
       <div className="w-full max-w-sm">
         <div className="mb-8 text-center">
           <span className="login-logo mx-auto flex h-14 w-14 items-center justify-center rounded-2xl text-white shadow-lg">
@@ -128,5 +222,6 @@ export default function LoginPage() {
         </p>
       </div>
     </div>
+    </ParallaxStarsBackground>
   );
 }

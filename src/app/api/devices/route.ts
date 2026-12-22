@@ -2,8 +2,13 @@
 // Devices hebben een unieke IMEI en een autorisatie-status (pending/active/revoked).
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { requireAuth } from "@/lib/api-helpers";
-import { deviceConnectionState, liveSpeedKmh, lastKnownSpeedKmh } from "@/lib/tracking-state";
+import { requireAuth, findOwnedVehicle } from "@/lib/api-helpers";
+import {
+  deviceConnectionState,
+  liveSpeedKmh,
+  lastKnownSpeedKmh,
+  connectionStateLabel,
+} from "@/lib/tracking-state";
 import { z } from "zod";
 
 const deviceCreateSchema = z
@@ -66,7 +71,7 @@ export async function GET() {
         status: d.status,
         // trackingState = centrale staat; connectionState = legacy-label (UI)
         trackingState,
-        connectionState: trackingState === "unknown" ? "never_connected" : trackingState,
+        connectionState: connectionStateLabel(trackingState),
         authorizedAt: d.authorizedAt?.toISOString() ?? null,
         vehicleId: d.vehicleId,
         vehicleName: d.vehicle ? (d.vehicle.displayName ?? d.vehicle.name) : null,
@@ -130,32 +135,43 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Voertuig bestaat (indien opgegeven)
+  // Voertuig bestaat (indien opgegeven) en is van de gebruiker (tenancy)
   if (d.vehicleId) {
-    const vehicle = await prisma.ingestSource.findFirst({
-      where: { id: d.vehicleId, deletedAt: null },
-    });
+    const vehicle = await findOwnedVehicle(d.vehicleId, auth!);
     if (!vehicle) {
       return NextResponse.json({ error: "Voertuig niet gevonden" }, { status: 404 });
     }
   }
 
-  const device = await prisma.gpsDevice.create({
-    data: {
-      deviceType: d.deviceType,
-      imei: d.deviceType === "HARDWARE" ? d.imei : null,
-      simulatorId: d.deviceType === "SOFTWARE" ? d.simulatorId : null,
-      label: d.label,
-      brand: d.brand ?? "Teltonika",
-      model: d.model,
-      simCardNumber: d.simCardNumber,
-      firmware: d.firmware,
-      protocol: d.protocol,
-      ownerUserId: auth!.user.id,
-      vehicleId: d.vehicleId ?? null,
-      assignedAt: d.vehicleId ? new Date() : null,
-    },
-  });
+  // B14-fix: check-then-create racet op de unieke IMEI/simulatorId —
+  // P2002 wordt nu netjes 409 in plaats van 500.
+  let device;
+  try {
+    device = await prisma.gpsDevice.create({
+      data: {
+        deviceType: d.deviceType,
+        imei: d.deviceType === "HARDWARE" ? d.imei : null,
+        simulatorId: d.deviceType === "SOFTWARE" ? d.simulatorId : null,
+        label: d.label,
+        brand: d.brand ?? "Teltonika",
+        model: d.model,
+        simCardNumber: d.simCardNumber,
+        firmware: d.firmware,
+        protocol: d.protocol,
+        ownerUserId: auth!.user.id,
+        vehicleId: d.vehicleId ?? null,
+        assignedAt: d.vehicleId ? new Date() : null,
+      },
+    });
+  } catch (err) {
+    if ((err as { code?: string })?.code === "P2002") {
+      return NextResponse.json(
+        { error: d.deviceType === "HARDWARE" ? "IMEI is al geregistreerd" : "Simulator-ID is al geregistreerd" },
+        { status: 409 }
+      );
+    }
+    throw err;
+  }
 
   return NextResponse.json(
     {

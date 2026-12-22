@@ -1,6 +1,8 @@
 // Rule-engine: evalueert regels op basis van beschikbare GPS-data
 // Ondersteunt: snelheid, coördinaten, tijdstip, laatst-gezien, geofence
 import { prisma } from "@/lib/db";
+import { cached } from "@/lib/ttl-cache";
+import { pointInPolygon as geoPointInPolygon, tuplesToPoints } from "@/lib/geo";
 import type {
   Rule,
   RuleCondition,
@@ -51,12 +53,16 @@ export function toSnapshot(source: IngestSource, now = Date.now()): TelemetrySna
   };
 }
 
-/** Laadt alle actieve regels met condities + geofence. */
+/** Laadt alle actieve regels met condities + geofence.
+ * B26: 15s-cache — de inhoud verandert zelden, terwijl er per GPS-punt
+ * (drie ingest-paden) een verse query werd gedaan. */
 export async function loadActiveRules(): Promise<RuleWithConditions[]> {
-  return prisma.rule.findMany({
-    where: { enabled: true },
-    include: { conditions: true, geofence: true },
-  });
+  return cached("rules:active", 15_000, () =>
+    prisma.rule.findMany({
+      where: { enabled: true },
+      include: { conditions: true, geofence: true },
+    })
+  );
 }
 
 /** Controleert of een tijdstip binnen de planning van een regel valt. */
@@ -74,8 +80,6 @@ export function matchesSchedule(rule: Rule, date: Date, timezone: string): boole
   if (!rule.weekdays.includes(dayOfWeek)) return false;
 
   // Tijdvenster controleren
-  if (!rule.timeFrom || !rule.timeTo) return true;
-
   const timeFormatter = new Intl.DateTimeFormat("en-GB", {
     timeZone: timezone,
     hour: "2-digit",
@@ -86,28 +90,28 @@ export function matchesSchedule(rule: Rule, date: Date, timezone: string): boole
   const from = rule.timeFrom;
   const to = rule.timeTo;
 
-  // Overnight venster (bijv. 22:00–06:00)
-  if (from > to) {
-    return currentTime >= from || currentTime < to;
+  // Geen tijdsvenster: alleen de geselecteerde dagen tellen
+  if (from === null && to === null) return true;
+  if (from !== null && to !== null) {
+    // Overnight venster (bijv. 22:00–06:00)
+    if (from > to) return currentTime >= from || currentTime < to;
+    return currentTime >= from && currentTime < to;
   }
-  return currentTime >= from && currentTime < to;
+  // Alleen startuur: actief vanaf dat uur tot einde dag (op geselecteerde dagen)
+  if (from !== null) return currentTime >= from;
+  // Alleen einduur: actief tot dat uur
+  return currentTime < (to ?? "24:00");
 }
 
-/** Controleert of een punt binnen een geofence-polygon valt (ray casting). */
+/** Controleert of een punt binnen een geofence-polygon valt (ray casting).
+ * D3-delegatie: de eigen implementatie staat nu in src/lib/geo.ts; deze
+ * wrapper behoudt de tuple-signatuur die deze module exporteert. */
 export function pointInPolygon(
   lat: number,
   lon: number,
   polygon: [number, number][]
 ): boolean {
-  let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const [yi, xi] = polygon[i];
-    const [yj, xj] = polygon[j];
-    const intersect =
-      yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
-    if (intersect) inside = !inside;
-  }
-  return inside;
+  return geoPointInPolygon({ latitude: lat, longitude: lon }, tuplesToPoints(polygon));
 }
 
 /** Evalueert één conditie tegen een snapshot. */

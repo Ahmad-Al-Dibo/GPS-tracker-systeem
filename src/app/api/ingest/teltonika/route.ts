@@ -10,6 +10,7 @@ import { prisma } from "@/lib/db";
 import { logger, correlationId, logRequest } from "@/lib/logger";
 import { z } from "zod";
 import { findOrCreateHardwareTracker } from "@/lib/tracker-identity";
+import { publishIngestSideEffects } from "@/lib/ingest-effects";
 import { createRateLimiter } from "@/lib/rate-limit";
 
 // Bescherming tegen onbeperkt auto-registreren via de publieke TCP-poort:
@@ -20,25 +21,38 @@ const autoRegLimiter = createRateLimiter(60 * 60_000);
 
 const avlRecordSchema = z.object({
   timestamp: z.string(), // ISO of epoch-ms
-  latitude: z.number().finite().min(-90).max(90),
-  longitude: z.number().finite().min(-180).max(180),
-  // Ruwe protocolwaarden (uint16 e.d.); we clammen bij opslag zodat een
-  // corrupt record nooit het hele frame kan breken.
-  speedMps: z.number().finite().min(0).max(2000).nullable().optional(),
+  // Corrupte coördinaten (bv. ±214.7 uit een kapot int32-veld) worden NIET
+  // afgewezen (dat zou het hele frame laten falen → ACK-0-resend-loop), maar
+  // gemarkeerd als "geen fix" via 0/0 — de bestaande hasFix-logica vangt dat.
+  latitude: z.number().finite().transform((v) => (v < -90 || v > 90 ? 0 : v)),
+  longitude: z.number().finite().transform((v) => (v < -180 || v > 180 ? 0 : v)),
+  // Ruwe protocolwaarden (uint16 e.d.); we clammen zodat een corrupt record
+  // nooit het hele frame kan breken (speed/3.6 kan tot ~18204 m/s worden).
+  speedMps: z
+    .number()
+    .finite()
+    .transform((v) => Math.min(Math.max(v, 0), 2000))
+    .nullable()
+    .optional(),
   altitude: z.number().finite().nullable().optional(),
   heading: z.number().finite().min(0).max(65535).nullable().optional(),
   satellites: z.number().int().min(0).max(255).nullable().optional(),
   priority: z.number().int().min(0).max(255).nullable().optional(),
   io: z
     .array(z.object({ id: z.number().int(), value: z.unknown() }))
+    .max(256)
     .nullable()
     .optional(),
 });
 
 const teltonikaIngestSchema = z.object({
-  imei: z.string().trim().min(10).max(20),
+  // IMEI-lengte afgestemd op de TCP-listener (6–20 cijfers); een kortere IMEI
+  // afwijzen zou de listener een permanent onverwerkbaar frame laten sturen.
+  imei: z.string().trim().min(6).max(20),
   codec: z.string().nullable().optional(),
-  records: z.array(avlRecordSchema).min(1).max(500),
+  // MAX_PAYLOAD_BYTES (262144) in teltonika/server.mjs kan ~9000 minimale
+  // records bevatten; 500 liet grote batches met een 400 falen (ACK-0-loop).
+  records: z.array(avlRecordSchema).min(1).max(10000),
 });
 
 /** Canonische content-hash voor dedupe bij device-herverzending. */
@@ -136,16 +150,19 @@ export async function POST(req: NextRequest) {
   let lastSpeed = device.lastSpeedMps;
   let accepted = 0;
   let duplicates = 0;
-  // ACK-0-bescherming: een geregistreerd apparaat zonder voertuig-koppeling
-  // zou met ACK 0 de server oneindig laten herverzenden (retry-storm). We
-  // ACK-en de records dan wél (ze zijn immers "verwerkt"), droiten ze bewust
-  // en loggen we luid zodat ops de koppeling kan maken.
-  let quarantined = false;
+  let noFix = 0;
+  let stored = 0;
+  let lastRecord: Record<string, unknown> | null = null;
+  // Geen voertuig om posities in op te slaan (apparaat nog niet gekoppeld, of
+  // gekoppelde bron in de prullenbak). We ACK'en de wél verwerkte records
+  // (apparaatrecord wordt bijgewerkt) zodat het device niet eindeloos gaat
+  // herverzenden, en slaan de data bewust op het apparaatrecord op — GEEN
+  // fictief voertuig aanmaken.
+  let unlinked = false;
 
-  if (!vehicle && records.length > 0) {
-    quarantined = true;
-    accepted = records.length;
-    logger.warn("ingest quarantined: device has no vehicle link", {
+  if (!vehicle) {
+    unlinked = true;
+    logger.info("ingest without vehicle link: stored on device record only", {
       reqId,
       imei,
       deviceId: device.id,
@@ -159,9 +176,41 @@ export async function POST(req: NextRequest) {
     const t = Date.parse(r.timestamp);
     const sane = !Number.isNaN(t) && t > 946684800000 && t < 4102444800000; // 2000..2100
     const sampledAt = sane ? new Date(t) : receivedAt;
+    // FMC920 zonder GNSS-fix stuurt lat/lon = 0/0. Dat is GEEN positie en mag
+    // nooit als "laatst bekende locatie" (of 0,0-marker op de kaart) dienen.
+    const hasFix = !(r.latitude === 0 && r.longitude === 0);
 
-    // Zonder voertuig is er geen sourceId om op te slaan (zie quarantined hierboven)
+    // Laatst ontvangen record wordt ALTIJD bijgewerkt — ook zonder voertuig —
+    // zodat de beheerder een nieuw ontdekt apparaat kan beoordelen.
+    lastRecord = {
+      receivedAt: receivedAt.toISOString(),
+      timestamp: sampledAt.toISOString(),
+      latitude: r.latitude,
+      longitude: r.longitude,
+      speedMps: r.speedMps ?? null,
+      altitude: r.altitude ?? null,
+      heading: r.heading ?? null,
+      satellites: r.satellites ?? null,
+      priority: r.priority ?? null,
+      hasFix,
+      codec,
+    };
+    accepted++; // duurzaam verwerkt: apparaatrecord bijgewerkt
+
+    if (hasFix && (!lastFixAt || sampledAt > lastFixAt)) {
+      lastFixAt = sampledAt;
+      lastLat = r.latitude;
+      lastLon = r.longitude;
+      lastSpeed = r.speedMps ?? lastSpeed;
+    }
+
+    // Zonder voertuig is er geen sourceId om een positie in op te slaan.
     if (!vehicle) continue;
+    // Zonder fix geen positie opslaan (zie hierboven).
+    if (!hasFix) {
+      noFix++;
+      continue;
+    }
 
     try {
       await prisma.ingestPoint.create({
@@ -182,62 +231,93 @@ export async function POST(req: NextRequest) {
           receivedAt,
         },
       });
-      accepted++;
+      stored++;
     } catch (err) {
       // P2002 = unieke constraint (deviceId, recordHash): dit record staat al
       // duurzaam in de DB (herverzending na gefaalde ACK). Telt mee voor de ACK
       // zodat het device stopt met herverzenden.
       if ((err as { code?: string })?.code === "P2002") {
-        accepted++;
         duplicates++;
       }
-      // Andere opslagfout: record overslaan, telt niet mee voor de ACK.
-    }
-
-    // Laatste positie bijwerken (alleen als recenter)
-    if (!lastFixAt || sampledAt > lastFixAt) {
-      lastFixAt = sampledAt;
-      lastLat = r.latitude;
-      lastLon = r.longitude;
-      lastSpeed = r.speedMps ?? lastSpeed;
+      // Andere opslagfout: record niet opgeslagen, telt dus NIET mee voor de
+      // ACK (geen Accept voor een niet-gepersisteerd record).
+      else {
+        accepted--;
+        continue;
+      }
     }
   }
 
   // Device live-status updaten. lastRecordCount atomair incrementen:
   // een read-modify-write (device.lastRecordCount + accepted) racet bij
-  // gelijktijdige frames en telt records dubbel.
+  // gelijktijdige frames en telt records dubbel. De positievelden krijgen
+  // een conditional update: alleen bijwerken als dit record NIEUWER is dan
+  // wat er staat (anders kan een trager frame een oudere positie
+  // terugzetten — CODE-REVIEW #8).
+  if (lastFixAt) {
+    await prisma.gpsDevice.updateMany({
+      where: {
+        id: device.id,
+        OR: [{ lastFixAt: null }, { lastFixAt: { lt: lastFixAt } }],
+      },
+      data: { lastFixAt, lastLat, lastLon, lastSpeedMps: lastSpeed },
+    });
+  }
   await prisma.gpsDevice.update({
     where: { id: device.id },
     data: {
       lastSeenAt: receivedAt,
-      lastFixAt,
-      lastLat,
-      lastLon,
-      lastSpeedMps: lastSpeed,
-      ...(accepted > 0 && !quarantined
-        ? { lastRecordCount: { increment: accepted } }
-        : {}),
+      ...(lastRecord ? { lastRecord: lastRecord as never } : {}),
+      ...(accepted > 0 ? { lastRecordCount: { increment: accepted } } : {}),
     },
   });
 
+  // Records ZONDER geldige fix (FMC920 stuurt 0/0 als er geen GNSS-lock is)
+  // mogen de voertuigpositie nooit overschrijven.
+  const fixRecords = records.filter((r) => !(r.latitude === 0 && r.longitude === 0));
+
   // Voertuig-positie + afstand updaten (US-15/US-16) en regels evalueren
-  if (vehicle && accepted > 0) {
+  if (vehicle && accepted > 0 && fixRecords.length > 0) {
     // Kies het record met de meest recente GELDIGE timestamp.
     // Fallback: als ALLE timestamps corrupt zijn (bekend FMC920-probleem bij
     // sommige firmware-versies), neem het laatst ontvangen record alsnog —
     // anders wordt de voertuig-positie nooit bijgewerkt.
-    const withValidTs = records
+    const withValidTs = fixRecords
       .map((r) => ({ ...r, t: Date.parse(r.timestamp) }))
       .filter((r) => !Number.isNaN(r.t) && r.t > 946684800000 && r.t < 4102444800000)
       .sort((a, b) => b.t - a.t);
 
-    const newest = withValidTs[0] ?? records[records.length - 1];
+    const newest = withValidTs[0] ?? fixRecords[fixRecords.length - 1];
     const hasValidTs =
       newest.t !== undefined &&
       !Number.isNaN(newest.t) &&
       newest.t > 946684800000 &&
       newest.t < 4102444800000;
     const sampledAt = hasValidTs ? new Date(newest.t) : receivedAt;
+    // Eén normalisatie voor opslag, voertuig-update én SSE-publish (B20-fix):
+    // de schema-clamp [0,2000] m/s was te ruim (7200 km/u mogelijk) en de
+    // SSE-heading werd rauw meegestuurd (tot 65535°).
+    const speedMps =
+      newest.speedMps != null ? Math.min(Math.max(newest.speedMps, 0), 200) : null;
+    // Heading naar IngestSource.lastHeading — de auto-icon draait ermee.
+    // Geen heading in het record => laat de oude waarde staan.
+    const sourceHeading =
+      newest.heading != null ? ((Math.round(newest.heading) % 360) + 360) % 360 : null;
+
+    // Position-only update (geen afstand/lastCalc) — gebruikt bij
+    // out-of-order frames en bij een gefaalde afstandsberekening.
+    const positionOnly = () =>
+      prisma.ingestSource.update({
+        where: { id: vehicle.id },
+        data: {
+          latitude: newest.latitude,
+          longitude: newest.longitude,
+          speedMps,
+          sampledAt,
+          receivedAt,
+          ...(sourceHeading != null ? { lastHeading: sourceHeading } : {}),
+        },
+      });
 
     try {
       const { calculateDistanceDelta } = await import("@/lib/distance");
@@ -249,43 +329,52 @@ export async function POST(req: NextRequest) {
         newest.longitude,
         sampledAt
       );
-      const newTotal = (vehicle.totalDistanceKm ?? 0) + delta.distanceM / 1000;
-      const newCurrent = (vehicle.currentKm ?? vehicle.startingKm ?? 0) + delta.distanceM / 1000;
-
-      await prisma.ingestSource.update({
-        where: { id: vehicle.id },
+      // B25-fix: conditional update — alleen bijwerken als dit frame NIEUWER is
+      // dan de laatste afstandsregistratie. Zo'n frame betekent dat een
+      // gelijktijdige batch al verwerkt is (row-lock + WHERE-herbeoordeling);
+      // zonder deze guard zou de tweede batch kilometers dubbel of verkeerd
+      // tellen (read-modify-write op lastCalc*).
+      const applied = await prisma.ingestSource.updateMany({
+        where: {
+          id: vehicle.id,
+          OR: [{ lastCalcAt: null }, { lastCalcAt: { lt: sampledAt } }],
+        },
         data: {
           latitude: newest.latitude,
           longitude: newest.longitude,
-          speedMps: newest.speedMps ?? null,
+          speedMps,
           sampledAt,
           receivedAt,
+          ...(sourceHeading != null ? { lastHeading: sourceHeading } : {}),
           lastCalcLat: newest.latitude,
           lastCalcLon: newest.longitude,
           lastCalcAt: sampledAt,
-          totalDistanceKm: newTotal,
-          currentKm: newCurrent,
+          // Atomair: een read-modify-write van totalDistanceKm racet bij
+          // gelijktijdige frames en telt kilometers dubbel (CODE-REVIEW #8).
+          totalDistanceKm: { increment: delta.distanceM / 1000 },
+          currentKm: { increment: delta.distanceM / 1000 },
         },
       });
+      if (applied.count === 0) {
+        await positionOnly();
+      }
     } catch {
-      await prisma.ingestSource.update({
-        where: { id: vehicle.id },
-        data: {
-          latitude: newest.latitude,
-          longitude: newest.longitude,
-          speedMps: newest.speedMps ?? null,
-          sampledAt,
-          receivedAt,
-        },
-      });
+      await positionOnly();
     }
 
-    if (!vehicle.deletedAt) {
-      const { processIngest } = await import("@/lib/rules/events");
-      processIngest(vehicle).catch((err) => {
-        console.error("Rule evaluation failed:", err);
-      });
-    }
+    // Gedeelde side-effects (D7): regels + SSE + geofence in één implementatie
+    // (prev = `vehicle`, opgehaald vóór de update).
+    await publishIngestSideEffects({
+      prev: vehicle,
+      next: {
+        latitude: newest.latitude,
+        longitude: newest.longitude,
+        speedMps,
+        sampledAt,
+        receivedAt,
+        heading: sourceHeading,
+      },
+    });
   }
 
   logger.info("ingest result", {
@@ -293,9 +382,11 @@ export async function POST(req: NextRequest) {
     imei,
     accepted,
     duplicates,
+    stored,
+    noFix,
     total: records.length,
     vehicleLinked: !!vehicle,
-    quarantined,
+    unlinked,
   });
   return NextResponse.json(
     {
@@ -304,7 +395,9 @@ export async function POST(req: NextRequest) {
     total: records.length,
     codec,
     vehicleLinked: !!vehicle,
-    quarantined,
+    unlinked,
+    // back-compat voor oudere scripts/monitoren
+    quarantined: unlinked,
     deviceId: device.id,
     reqId,
     },

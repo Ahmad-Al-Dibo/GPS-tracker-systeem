@@ -2,6 +2,7 @@
 // Concept uit Routing Manager: genormaliseerde vergelijkingssleutel voor
 // deterministische dedupe; originele tekst blijft behouden.
 // Ondersteunt: (1) één adres per regel, (2) CSV met kolomnamen.
+import { prisma } from "@/lib/db";
 
 export type ParsedImportRow = {
   /** 1-gebaseerde regelnummer in het bestand (voor feedback) */
@@ -36,6 +37,40 @@ export function normalizeAddressKey(input: string): string {
  */
 export function dedupeKey(row: { address: string; name?: string | null }): string {
   return normalizeAddressKey(row.address);
+}
+
+/**
+ * Haalt de dedupe-sleutels van alle niet-verwijderde locaties op (audit D9:
+ * dit blok stond gekopieerd in de import- én batch-route).
+ * `ownerUserId` = null betekent admin/alle rijen; niet-admins dedupen alleen
+ * tegen eigen rijen (B10-tenancy).
+ */
+export async function loadExistingLocationKeys(
+  ownerUserId: string | null
+): Promise<Set<string>> {
+  const existing = await prisma.managedLocation.findMany({
+    where: {
+      deletedAt: null,
+      ...(ownerUserId ? { createdById: ownerUserId } : {}),
+    },
+    select: { name: true, address: true },
+  });
+  return new Set(existing.map(dedupeKey));
+}
+
+/**
+ * Eén dedupe-stap: bestaand in de DB-set óf al gezien in deze batch → true.
+ * Bij niet-duplicaat wordt de sleutel aan `seen` toegevoegd.
+ */
+export function isDuplicateKey(
+  existingKeys: Set<string>,
+  seen: Set<string>,
+  row: { address: string; name?: string | null }
+): boolean {
+  const key = dedupeKey(row);
+  if (existingKeys.has(key) || seen.has(key)) return true;
+  seen.add(key);
+  return false;
 }
 
 /** Eenvoudige CSV-regel-parser met quote-ondersteuning ( komma's in quotes). */

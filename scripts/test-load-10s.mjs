@@ -2,16 +2,11 @@
 // (moving-interval conform projectbesluit). Echt uitgevoerd: 70 devices sturen
 // gedurende 60s elk 10s een record (6 rondes x 70 = 420 records).
 // Meet: ACK-scores, latentie per ronde, DB-groei, geheugen-belasting serverzijde.
-import { readFileSync } from "node:fs";
 import net from "node:net";
 import { PrismaClient } from "@prisma/client";
-try {
-  const env = readFileSync(new URL("../.env", import.meta.url), "utf8");
-  for (const line of env.split(/\r?\n/)) {
-    const m = line.match(/^([A-Z_]+)="?(.*?)"?\s*$/);
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
-  }
-} catch {}
+import { crc16 } from "../teltonika/crc16.mjs";
+import { loadEnv } from "./lib/env.mjs";
+loadEnv(); // gedeelde .env-lader (D20)
 
 const WEB = "http://localhost:3000";
 const TCP_PORT = Number(process.env.GPS_TCP_PORT ?? 5027);
@@ -25,14 +20,6 @@ function check(name, ok, detail = "") {
   if (!ok) failures++;
 }
 
-function crc16(buf) {
-  let crc = 0x0000;
-  for (const byte of buf) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xa001 : crc >>> 1;
-  }
-  return crc & 0xffff;
-}
 function buildFrame(ts, lat, lon, round) {
   const parts = [];
   const tsBuf = Buffer.alloc(8); tsBuf.writeBigUInt64BE(BigInt(ts)); parts.push(tsBuf, Buffer.from([1]));
@@ -163,7 +150,10 @@ check("web-app gezond na load", h.body?.status === "ok", `status=${h.body?.statu
 const devIds = (await prisma.gpsDevice.findMany({ where: { imei: { in: imeis } }, select: { id: true } })).map((d) => d.id);
 await prisma.ingestPoint.deleteMany({ where: { deviceId: { in: devIds } } });
 await prisma.gpsDevice.deleteMany({ where: { id: { in: devIds } } });
-await api(`/api/vehicles/${vehicleId}?permanent=true`, { method: "DELETE" });
+// T2-fix: permanent vereist een record UIT de prullenbak + confirm=true —
+// eerst soft delete, dan purge (anders 409/400 en bleef de test staan).
+await api(`/api/vehicles/${vehicleId}`, { method: "DELETE" });
+await api(`/api/vehicles/${vehicleId}?permanent=true&confirm=true`, { method: "DELETE" });
 sessions.forEach((s) => s.destroy());
 await prisma.$disconnect();
 

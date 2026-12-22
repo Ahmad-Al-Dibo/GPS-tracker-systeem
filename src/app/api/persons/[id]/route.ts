@@ -3,18 +3,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth, requireAdmin } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
-import { z } from "zod";
+import { personBaseSchema } from "@/lib/validation";
+import { softDeleteEntity } from "@/lib/soft-delete";
 
-const personUpdateSchema = z.object({
-  name: z.string().trim().min(1).max(120).optional(),
-  email: z.string().trim().email().max(120).nullable().optional(),
-  phone: z.string().trim().max(30).nullable().optional(),
-  address: z.string().trim().max(200).nullable().optional(),
-  country: z.string().trim().max(60).nullable().optional(),
-  zipcode: z.string().trim().max(20).nullable().optional(),
-  city: z.string().trim().max(80).nullable().optional(),
-  notes: z.string().trim().max(1000).nullable().optional(),
-});
+// D11: PATCH-variant = base.partial() — dezelfde velddefinitie als POST.
+const personUpdateSchema = personBaseSchema.partial();
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -136,20 +129,20 @@ export async function DELETE(req: NextRequest, { params }: Params) {
   const { auth, res } = await requireAuth();
   if (res) return res;
 
-  if (existing.deletedAt) {
-    return NextResponse.json({ error: "Staat al in de prullenbak" }, { status: 409 });
-  }
-
   // Koppelingen blijven bewaard zodat herstel de relaties terugzet.
-  await prisma.person.update({
-    where: { id },
-    data: { deletedAt: new Date(), deletedBy: auth.user.id },
+  // D5: gedeelde semantiek (404/409 + audit + response) in lib/soft-delete.
+  return softDeleteEntity({
+    existing,
+    apply: () =>
+      prisma.person.update({
+        where: { id },
+        data: { deletedAt: new Date(), deletedBy: auth.user.id },
+      }),
+    actorId: auth.user.id,
+    auditAction: "person.delete",
+    targetType: "person",
+    targetId: id,
+    auditDetail: { name: existing.name, links: existing._count.vehicles },
+    extra: { links: existing._count.vehicles },
   });
-
-  await logAudit(auth.user.id, "person.delete", "person", id, {
-    name: existing.name,
-    links: existing._count.vehicles,
-  });
-
-  return NextResponse.json({ ok: true, softDeleted: true, links: existing._count.vehicles });
 }

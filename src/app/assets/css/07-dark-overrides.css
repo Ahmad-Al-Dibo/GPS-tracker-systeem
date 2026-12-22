@@ -1,0 +1,58 @@
+/* Dark overrides: loading, panel rules, surfaces, Leaflet popups - cut from globals.css (lines 474-529); changing content breaks the cascade. */
+/* Laad-scherm in donker (geen lichte flits bij routewissel) */
+.app-loading {
+  background:
+    radial-gradient(ellipse at 12% 8%, rgba(59, 130, 246, 0.1) 0%, transparent 48%),
+    linear-gradient(135deg, #0b0b0e 0%, #09090b 100%);
+}
+
+/* ── Donkere paneel-regels: overrulen de lichte .app-content-specs (hoger
+      specificiteit + later in het bestand) voor éénuniforme donkere vlakken ── */
+.app-content .rounded-xl.border,
+.app-content .rounded-lg.border,
+.app-content .rounded-2xl.border,
+.app-content .rounded-3xl.border {
+  border-color: rgba(63, 63, 70, 0.4);
+  transition: background-color 200ms ease, border-color 200ms ease,
+    box-shadow 200ms ease;
+}
+.app-content .rounded-xl.border.bg-white,
+.app-content .rounded-lg.border.bg-white,
+.app-content .rounded-2xl.border.bg-white,
+.app-content .rounded-3xl.border.bg-white,
+.app-content .rounded-xl.bg-white,
+.app-content .rounded-2xl.bg-white,
+.app-content .rounded-3xl.bg-white {
+  background-color: rgba(24, 24, 27, 0.9);
+}
+.app-content .rounded-xl.border.bg-white:hover,
+.app-content .rounded-lg.border.bg-white:hover {
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+}
+
+/* Overige lichte vlakken → donker */
+.bg-slate-200 { background-color: rgba(63, 63, 70, 0.55); }
+.bg-slate-200\/70 { background-color: rgba(63, 63, 70, 0.5); }
+.bg-blue-50\/60 { background-color: rgba(59, 130, 246, 0.15); }
+
+/* Leaflet-popups in donker (kaart-acties leesbaar) */
+.leaflet-popup-content-wrapper {
+  background: rgba(24, 24, 27, 0.95);
+  color: #e4e4e7;
+}
+.leaflet-popup-tip {
+  background: #18181b;
+}
+.leaflet-popup-content {
+  color: #e4e4e7;
+}
+
+.app-bottom-link {
+  color: #8391aa;
+  text-decoration: none;
+}
+
+.app-bottom-link.text-blue-600 {
+  color: #2377f5;
+}
+

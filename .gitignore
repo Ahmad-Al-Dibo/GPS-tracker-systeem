@@ -19,6 +19,7 @@
 
 # next.js
 /.next/
+/.uploads/
 /out/
 
 # production
@@ -50,8 +51,15 @@ HARDWARE/*.zip
 # Python-listener: venv + runtime-data + bytecode (bron wél versiebeheerd)
 src/PYTHON-listener/gps_records.csv
 src/PYTHON-listener/http_requests.jsonl
+docs/archive/PYTHON-listener/gps_records.csv
+docs/archive/PYTHON-listener/http_requests.jsonl
 __pycache__/
 *.pyc
+
+# Lokale log-/foutuitvoer (nooit in git)
+*.log
+*.err
+lint-baseline.txt
 
 # vercel
 .vercel

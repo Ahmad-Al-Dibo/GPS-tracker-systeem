@@ -1,12 +1,6 @@
 // Korte status-check: is het FMC920-device geregistreerd/geautoriseerd/gekoppeld?
-import { readFileSync } from "node:fs";
-try {
-  const env = readFileSync(new URL("../.env", import.meta.url), "utf8");
-  for (const line of env.split(/\r?\n/)) {
-    const m = line.match(/^([A-Z_]+)="?(.*?)"?\s*$/);
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
-  }
-} catch {}
+import { loadEnv } from "./lib/env.mjs";
+loadEnv(); // gedeelde .env-lader (D20)
 
 const BASE = "http://localhost:3000";
 const IMEI = "868618088364708";

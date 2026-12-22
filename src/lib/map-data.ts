@@ -14,6 +14,8 @@ export type VehicleSourceRow = {
   latitude: number | null;
   longitude: number | null;
   speedKmh: number | null;
+  /** GPS-richting in graden (0–360); alleen aanwezig op /api/ingest/sources */
+  heading?: number | null;
   moving: boolean;
   status: string;
   sampledAt?: string | null;
@@ -25,8 +27,46 @@ export type VehicleSourceRow = {
   licensePlate?: string | null;
   brand?: string | null;
   vehicleType?: string | null;
+  /** Operationele status (feature 4.1) — aanwezig op /api/vehicles */
+  operationalStatus?: string | null;
   persons?: { id: string; name: string }[];
 };
+
+/** Past een live SSE-positie-update toe op een rij-lijst (zelfde shape als
+ * /api/vehicles en /api/ingest/sources). Puur — geen React. */
+export function applyVehiclePosition(
+  rows: VehicleSourceRow[],
+  u: {
+    vehicleId: string;
+    latitude: number;
+    longitude: number;
+    speedKmh: number | null;
+    /** GPS-richting 0–360° (Legacy-ingest zonder heading = null) */
+    heading: number | null;
+    moving: boolean;
+    status: string;
+    sampledAt: string;
+    receivedAt: string;
+  }
+): VehicleSourceRow[] {
+  return rows.map((r) =>
+    r.id === u.vehicleId
+      ? {
+          ...r,
+          latitude: u.latitude,
+          longitude: u.longitude,
+          speedKmh: u.speedKmh,
+          heading: u.heading ?? r.heading ?? null,
+          moving: u.moving,
+          status: u.status,
+          trackingState: u.status,
+          sampledAt: u.sampledAt,
+          receivedAt: u.receivedAt,
+          lastSpeedKmh: u.speedKmh,
+        }
+      : r
+  );
+}
 
 /** Bronnen → kaartmarkers (alleen voertuigen met een geldige positie). */
 export function toMapVehicles(sources: VehicleSourceRow[]): MapVehicle[] {
@@ -39,8 +79,10 @@ export function toMapVehicles(sources: VehicleSourceRow[]): MapVehicle[] {
       latitude: s.latitude as number,
       longitude: s.longitude as number,
       speedKmh: s.speedKmh,
+      heading: s.heading ?? null,
       moving: s.moving,
       status: s.status,
+      operationalStatus: s.operationalStatus ?? null,
       // Valt terug op receivedAt i.p.v. "nu": een nieuwe timestamp per render
       // zou elke poll een nieuwe marker-identiteit geven en de UI laten flikkeren.
       observedAt: s.sampledAt ?? s.receivedAt ?? new Date().toISOString(),

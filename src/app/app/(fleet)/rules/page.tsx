@@ -3,6 +3,8 @@
 // Regels-pagina: iedereen mag bekijken; alleen admin maakt/bewerkt/verwijdert
 import { useCallback, useEffect, useState } from "react";
 import { ErrorBanner } from "@/components/ui";
+import { apiRequest, jsonRequest } from "@/lib/http";
+import { Modal } from "@/components/modal";
 
 type RuleCondition = {
   field: string;
@@ -18,6 +20,8 @@ type Rule = {
   enabled: boolean;
   logic: string;
   severity: string;
+  notificationMessage: string | null;
+  notifyChannels?: string[];
   thresholdValue: number | null;
   timezone: string;
   weekdays: number[];
@@ -71,6 +75,45 @@ const EMPTY_CONDITION: RuleCondition = {
   value2: null,
 };
 
+const DAY_LABELS = ["zo", "ma", "di", "wo", "do", "vr", "za"];
+const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
+type ScheduleMode = "hours" | "start" | "except";
+
+/** Planning (weekdays/tijd) → UI-toestand — omgekeerd van het opslaan. */
+function scheduleToForm(
+  weekdays: number[],
+  timeFrom: string | null,
+  timeTo: string | null
+): { enabled: boolean; mode: ScheduleMode; days: number[]; timeFrom: string; timeTo: string } {
+  if (timeFrom && timeTo) return { enabled: true, mode: "hours", days: weekdays, timeFrom, timeTo };
+  if (timeFrom && !timeTo) return { enabled: true, mode: "start", days: weekdays, timeFrom, timeTo: "" };
+  if (weekdays.length < 7) {
+    const excluded = ALL_DAYS.filter((d) => !weekdays.includes(d));
+    return { enabled: true, mode: "except", days: excluded, timeFrom: "", timeTo: "" };
+  }
+  return { enabled: false, mode: "hours", days: weekdays, timeFrom: "", timeTo: "" };
+}
+
+/** Planning → korte weergave in de regeltabel. */
+function scheduleSummary(
+  weekdays: number[],
+  timeFrom: string | null,
+  timeTo: string | null
+): string {
+  const days = [...weekdays].sort();
+  const isFull = days.length === 7;
+  const daysLabel = isFull ? "elke dag" : days.map((d) => DAY_LABELS[d]).join(", ");
+  if (timeFrom && timeTo) return `${daysLabel} ${timeFrom}–${timeTo}`;
+  if (timeFrom && !timeTo) return `${daysLabel} vanaf ${timeFrom}`;
+  if (!isFull) {
+    const excluded = ALL_DAYS.filter((d) => !weekdays.includes(d))
+      .map((d) => DAY_LABELS[d])
+      .join(", ");
+    return `elke dag behalve ${excluded}`;
+  }
+  return "";
+}
+
 export default function RulesPage() {
   const [me, setMe] = useState<{ role: string } | null>(null);
   const [rules, setRules] = useState<Rule[]>([]);
@@ -84,24 +127,36 @@ export default function RulesPage() {
     severity: string;
     thresholdValue: number | null;
     conditions: RuleCondition[];
+    notificationMessage: string;
+    scheduleEnabled: boolean;
+    scheduleMode: ScheduleMode;
+    weekdays: number[];
+    timeFrom: string;
+    timeTo: string;
+    channels: string[];
   }>({
     name: "",
     description: "",
     severity: "warning",
     thresholdValue: 80,
     conditions: [EMPTY_CONDITION],
+    notificationMessage: "",
+    scheduleEnabled: false,
+    scheduleMode: "hours",
+    weekdays: ALL_DAYS,
+    timeFrom: "08:00",
+    timeTo: "18:00",
+    channels: ["in_app"],
   });
 
   const load = useCallback(async () => {
+    // D12: gedeelde apiRequests i.p.v. ruwe fetch + json.
     const [meRes, rulesRes] = await Promise.all([
-      fetch("/api/me"),
-      fetch("/api/rules"),
+      apiRequest<{ role: string }>("/api/me"),
+      apiRequest<{ rules: Rule[] }>("/api/rules"),
     ]);
-    if (meRes.ok) setMe(await meRes.json());
-    if (rulesRes.ok) {
-      const d = await rulesRes.json();
-      setRules(d.rules);
-    }
+    if (meRes.ok) setMe(meRes.data);
+    if (rulesRes.ok) setRules(rulesRes.data.rules);
   }, []);
 
   useEffect(() => {
@@ -113,8 +168,40 @@ export default function RulesPage() {
       setError("Naam is verplicht");
       return;
     }
+    // Actieve periode valideren (vóór saving-state)
+    if (form.scheduleEnabled) {
+      if (form.weekdays.length === 0) {
+        setError("Selecteer minimaal één dag voor de actieve periode");
+        return;
+      }
+      if (form.scheduleMode === "hours" && (!form.timeFrom || !form.timeTo)) {
+        setError("Vul van- en tot-tijd in voor het tijdvenster");
+        return;
+      }
+      if (form.scheduleMode === "start" && !form.timeFrom) {
+        setError("Vul een starttijd in");
+        return;
+      }
+      if (form.scheduleMode === "except" && form.weekdays.length === 7) {
+        setError("Sluit minimaal één dag uit (anders is de regel nooit actief)");
+        return;
+      }
+    }
     setSaving(true);
     setError(null);
+
+    // Planning → weekdays/timeFrom/timeTo (except = uitgesloten dagen)
+    const schedule = form.scheduleEnabled
+      ? form.scheduleMode === "hours"
+        ? { weekdays: form.weekdays, timeFrom: form.timeFrom, timeTo: form.timeTo }
+        : form.scheduleMode === "start"
+          ? { weekdays: form.weekdays, timeFrom: form.timeFrom, timeTo: null }
+          : {
+              weekdays: ALL_DAYS.filter((d) => !form.weekdays.includes(d)),
+              timeFrom: null,
+              timeTo: null,
+            }
+      : { weekdays: ALL_DAYS, timeFrom: null, timeTo: null };
 
     const payload = {
       name: form.name.trim(),
@@ -122,49 +209,45 @@ export default function RulesPage() {
       severity: form.severity,
       thresholdValue: form.thresholdValue,
       logic: "single",
+      notificationMessage: form.notificationMessage.trim() || null,
+      // Meldcentrale-kanalen (4.6): minstens in_app.
+      notifyChannels: form.channels.length > 0 ? form.channels : ["in_app"],
+      ...schedule,
       conditions: form.conditions.filter((c) => c.field && c.operator),
     };
 
     try {
+      // D12: apiRequest + jsonRequest i.p.v. ruwe fetch.
       const url = editing ? `/api/rules/${editing.id}` : "/api/rules";
-      const method = editing ? "PATCH" : "POST";
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        setError(data?.error ?? `Fout ${res.status}`);
+      const r = await apiRequest(url, jsonRequest(editing ? "PATCH" : "POST", payload));
+      if (!r.ok) {
+        setError(r.error);
         return;
       }
       setShowForm(false);
       setEditing(null);
       void load();
-    } catch {
-      setError("Netwerkfout");
     } finally {
       setSaving(false);
     }
   }
 
   async function toggleEnabled(rule: Rule) {
-    await fetch(`/api/rules/${rule.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled: !rule.enabled }),
-    });
+    // D12: apiRequest vangt netfouten op (voorheen onbehandelde reject);
+    // lijst altijd verversen, net als voorheen.
+    await apiRequest(`/api/rules/${rule.id}`, jsonRequest("PATCH", { enabled: !rule.enabled }));
     void load();
   }
 
   async function deleteRule(id: string) {
     if (!confirm("Regel verwijderen?")) return;
-    await fetch(`/api/rules/${id}`, { method: "DELETE" });
+    await apiRequest(`/api/rules/${id}`, { method: "DELETE" });
     void load();
   }
 
   function editRule(rule: Rule) {
     setEditing(rule);
+    const sched = scheduleToForm(rule.weekdays, rule.timeFrom, rule.timeTo);
     setForm({
       name: rule.name,
       description: rule.description ?? "",
@@ -174,6 +257,16 @@ export default function RulesPage() {
         rule.conditions.length > 0
           ? rule.conditions
           : [EMPTY_CONDITION],
+      notificationMessage: rule.notificationMessage ?? "",
+      scheduleEnabled: sched.enabled,
+      scheduleMode: sched.mode,
+      weekdays: sched.days,
+      timeFrom: sched.timeFrom || "08:00",
+      timeTo: sched.timeTo || "18:00",
+      channels: [
+        "in_app",
+        ...(rule.notifyChannels ?? []).filter((c) => c !== "in_app"),
+      ],
     });
     setShowForm(true);
     setError(null);
@@ -207,6 +300,13 @@ export default function RulesPage() {
                 severity: "warning",
                 thresholdValue: 80,
                 conditions: [EMPTY_CONDITION],
+                notificationMessage: "",
+                scheduleEnabled: false,
+                scheduleMode: "hours",
+                weekdays: ALL_DAYS,
+                timeFrom: "08:00",
+                timeTo: "18:00",
+                channels: ["in_app"],
               });
               setError(null);
               setShowForm(true);
@@ -221,10 +321,15 @@ export default function RulesPage() {
       <ErrorBanner>{error}</ErrorBanner>
 
       {showForm && (
-        <div className="mb-6 rounded-xl border border-slate-300 bg-white p-5">
-          <h2 className="mb-4 font-semibold">
-            {editing ? "Regel bewerken" : "Nieuwe regel"}
-          </h2>
+        <Modal
+          open={showForm}
+          onClose={() => {
+            setShowForm(false);
+            setEditing(null);
+            setError(null);
+          }}
+          title={editing ? "Regel bewerken" : "Nieuwe regel"}
+        >
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="text-sm">
               Naam *
@@ -257,6 +362,183 @@ export default function RulesPage() {
               />
             </label>
           </div>
+
+          <h3 className="mb-2 mt-4 text-sm font-semibold">Notificatie</h3>
+          <label className="text-sm">
+            Meldingstekst (optioneel)
+            <input
+              value={form.notificationMessage}
+              onChange={(e) => setForm({ ...form, notificationMessage: e.target.value })}
+              placeholder="Eigen bericht; gebruik {vehicle} voor de voertuignaam"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+            />
+          </label>
+          <p className="mt-1 text-xs text-slate-400">
+            Leeg = standaardbericht. Voorbeeld: &quot;{`{vehicle}`} rijdt te snel — direct ingrijpen&quot;
+          </p>
+
+          {/* Meldcentrale-kanalen (feature 4.6) */}
+          <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="mb-2 text-xs font-semibold text-slate-600">
+              Waarheen meldingen bij overtreding
+            </p>
+            <div className="flex flex-wrap gap-4">
+              <label className="flex items-center gap-1.5 text-sm" title="Altijd aan">
+                <input
+                  type="checkbox"
+                  checked
+                  disabled
+                  className="h-4 w-4 accent-sky-500"
+                />
+                In-app
+              </label>
+              <label className="flex items-center gap-1.5 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.channels.includes("email")}
+                  onChange={() => {
+                    const has = form.channels.includes("email");
+                    setForm({
+                      ...form,
+                      channels: has
+                        ? form.channels.filter((c) => c !== "email")
+                        : [...form.channels, "email"],
+                    });
+                  }}
+                  className="h-4 w-4 accent-sky-500"
+                />
+                E-mail
+              </label>
+              <label className="flex items-center gap-1.5 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.channels.includes("webhook")}
+                  onChange={() => {
+                    const has = form.channels.includes("webhook");
+                    setForm({
+                      ...form,
+                      channels: has
+                        ? form.channels.filter((c) => c !== "webhook")
+                        : [...form.channels, "webhook"],
+                    });
+                  }}
+                  className="h-4 w-4 accent-sky-500"
+                />
+                Webhook
+              </label>
+              <label className="flex items-center gap-1.5 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.channels.includes("push")}
+                  onChange={() => {
+                    const has = form.channels.includes("push");
+                    setForm({
+                      ...form,
+                      channels: has
+                        ? form.channels.filter((c) => c !== "push")
+                        : [...form.channels, "push"],
+                    });
+                  }}
+                  className="h-4 w-4 accent-sky-500"
+                />
+                Push
+              </label>
+            </div>
+            <p className="mt-2 text-xs text-slate-400">
+              E-mail vereist SMTP in{" "}
+              <code className="rounded bg-slate-200 px-1">.env</code>, webhook de
+              URL op de Instellingen-pagina en push de belknop op het apparaat.
+              Kritieke regels sturen altijd direct een e-mail naar de admins.
+            </p>
+          </div>
+
+          <h3 className="mb-2 mt-4 text-sm font-semibold">Actieve periode</h3>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={form.scheduleEnabled}
+              onChange={(e) => setForm({ ...form, scheduleEnabled: e.target.checked })}
+              className="h-4 w-4"
+            />
+            Alleen actief in een geselecteerde periode
+          </label>
+          {form.scheduleEnabled && (
+            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <label className="text-sm">
+                Wanneer actief
+                <select
+                  value={form.scheduleMode}
+                  onChange={(e) =>
+                    setForm({ ...form, scheduleMode: e.target.value as ScheduleMode })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                >
+                  <option value="hours">Tussen bepaalde uren op geselecteerde dagen</option>
+                  <option value="start">Op geselecteerde dagen vanaf een starttijd</option>
+                  <option value="except">Elke dag behalve geselecteerde dagen</option>
+                </select>
+              </label>
+
+              <div className="mt-3">
+                <p className="text-xs font-medium text-slate-600">
+                  {form.scheduleMode === "except" ? "Uitgesloten dagen" : "Dagen"}
+                </p>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {DAY_LABELS.map((d, i) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          weekdays: form.weekdays.includes(i)
+                            ? form.weekdays.filter((x) => x !== i)
+                            : [...form.weekdays, i].sort((a, b) => a - b),
+                        })
+                      }
+                      className={`rounded-md border px-2 py-1 text-xs font-medium ${
+                        form.weekdays.includes(i)
+                          ? "border-blue-600 bg-blue-600 text-white"
+                          : "border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      {d}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {(form.scheduleMode === "hours" || form.scheduleMode === "start") && (
+                <div className="mt-3 flex flex-wrap gap-3">
+                  <label className="text-xs text-slate-600">
+                    Vanaf
+                    <input
+                      type="time"
+                      value={form.timeFrom}
+                      onChange={(e) => setForm({ ...form, timeFrom: e.target.value })}
+                      className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    />
+                  </label>
+                  {form.scheduleMode === "hours" && (
+                    <label className="text-xs text-slate-600">
+                      Tot
+                      <input
+                        type="time"
+                        value={form.timeTo}
+                        onChange={(e) => setForm({ ...form, timeTo: e.target.value })}
+                        className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      />
+                    </label>
+                  )}
+                  {form.scheduleMode === "start" && (
+                    <p className="self-end pb-2 text-xs text-slate-400">
+                      Actief vanaf dit uur tot einde dag.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           <h3 className="mb-2 mt-4 text-sm font-semibold">Voorwaarden</h3>
           {form.conditions.map((cond, i) => (
@@ -347,7 +629,7 @@ export default function RulesPage() {
               Annuleren
             </button>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* overflow-x: mobiel schuift de tabel horizontaal i.p.v. de pagina breken */}
@@ -369,6 +651,19 @@ export default function RulesPage() {
                   <p className="font-medium">{r.name}</p>
                   {r.description && (
                     <p className="text-xs text-slate-400">{r.description}</p>
+                  )}
+                  {scheduleSummary(r.weekdays, r.timeFrom, r.timeTo) && (
+                    <p className="text-xs text-slate-500">
+                      📅 {scheduleSummary(r.weekdays, r.timeFrom, r.timeTo)}
+                    </p>
+                  )}
+                  {r.notificationMessage && (
+                    <p
+                      className="max-w-[240px] truncate text-xs text-slate-500"
+                      title={r.notificationMessage}
+                    >
+                      📢 {r.notificationMessage}
+                    </p>
                   )}
                   <p className="text-xs text-slate-600">v{r.version}</p>
                 </td>

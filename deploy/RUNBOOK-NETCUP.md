@@ -135,6 +135,10 @@ In `/etc/gps-tracking/gps-tcp.env`:
 | `WEB_INGEST_URL` | `http://127.0.0.1:3000/api/ingest/teltonika` |
 | `TELTONIKA_INGEST_KEY` | dezelfde key als web |
 | `GPS_TCP_PORT` | `5027` |
+| `GPS_TCP_HOST` | `127.0.0.1` (alleen achter nginx stream) |
+| `GPS_HTTP_HOST` | `127.0.0.1` (statusserver nooit publiek) |
+| `GPS_PUBLIC_HOST` | jouw domein (bv. `gps.example.nl`) — voor nginx/device-config |
+| `GPS_PUBLIC_PORT` | `5556` (publieke poort, nginx stream) |
 
 > ⚠️ **Nog geen domein?** Zie Stap 9 — HTTPS/TLS vereist een domein. Voor
 > eerste testen kun je ook direct op IP werken (Stap 9, variant B).
@@ -157,7 +161,7 @@ sudo -u gps npm run build
    # nginx eerst starten met placeholder-cert (zie Stap 10), dan:
    certbot --nginx -d JOUW-DOMAIN
    ```
-3. `gps-web.conf` en `gps-tcp-stream.conf`: `gps.example.com` → jouw domein.
+3. `gps-web.conf`: `gps.example.nl` → jouw domein.
 
 **Variant B — alleen IP (tijdelijk, geen FMC920-TLS):**
 - Werk met self-signed cert of IP-only config; **FMC920 kan dan nog geen TLS
@@ -169,14 +173,16 @@ sudo -u gps npm run build
 ```bash
 cp deploy/nginx/gps-web.conf /etc/nginx/sites-available/gps-tracking
 ln -sf /etc/nginx/sites-available/gps-tracking /etc/nginx/sites-enabled/
-# stream-blok toevoegen aan /etc/nginx/nginx.conf (of apart include-bestand):
+# stream-bestand include'n op HOOFDNIVEAU van /etc/nginx/nginx.conf:
 #   include /etc/nginx/modules-enabled/*.conf;   # bovenaan als nog niet aanwezig
-#   stream { include /opt/gps-tracking-system/deploy/nginx/gps-tcp-stream.conf; }
+#   ... (buiten het http { } blok) ...
+#   include /opt/gps-tracking-system/deploy/nginx/gps-tcp-stream.conf;
 nginx -t && systemctl reload nginx
 ```
 
-Let op: de stream-config moet in het **hoofd-`nginx.conf`**-blok `stream {}`
-staan, niet in een `sites-enabled`-bestand.
+Let op: `gps-tcp-stream.conf` bevat al een eigen `stream { }` blok — de
+include hoort op het **hoofdniveau** van `nginx.conf` (buiten `http { }`), NIET
+in een bestaand `stream { }`-blok of in een `sites-enabled`-bestand.
 
 ## Stap 11 — systemd-services
 
@@ -199,7 +205,8 @@ ufw enable
 
 ⚠️ **Dubbele firewall:** netcup heeft een firewall in het SCP (Server Control
 Panel → Firewall). Zet daar óók poorten 80/443/5556 open, anders blokkeert
-die vóór `ufw`. Poort 22 laten staan zoals het nu is.
+die vóór `ufw`. Poort 22 laten staan zoals het nu is. Interne poorten
+3000/5027/8787/5432 **niet** openen (alleen 127.0.0.1).
 
 ## Stap 13 — Verificatie
 
@@ -235,6 +242,79 @@ netcup heeft geen Storage Box. Opties:
 
 ---
 
+## Update-deploy (code-wijziging) — tar-checklist en werkwijze
+
+**Dit is de terugkerende cyclus voor elke nieuwe versie.** De vaste valkuilen
+staan erin verwerkt (incident 2026-11-22: deploy16).
+
+### 1. Tar met ALLE runtime-mappen
+
+```bash
+tar -czf /tmp/gps-deploy-<ref>.tar.gz \
+  --exclude=node_modules --exclude=.next --exclude=.git --exclude=.env \
+  --exclude=docs --exclude=android-location-agent --exclude=HARDWARE \
+  --exclude=certificates \
+  package.json package-lock.json next.config.ts tsconfig.json \
+  eslint.config.mjs src prisma public scripts deploy teltonika
+```
+
+**`teltonika/` is VERPLICHT** — `gps-tcp` draait uit
+`/opt/gps-tracking-system/teltonika/server.mjs`. Die map overslaan = gps-tcp
+crasht in een herstartlus en de health meldt `degraded`
+(`gpsTcpService: onbereikbaar`) terwijl de web-app "gewoon" draait.
+**`scripts/` is verPLICHT** — `gps-jobs` draait `tsx scripts/jobs.ts`.
+
+⚠️ **VALKUIL (incident deploy16, 2026-11-22): NOOIT `--exclude=teltonika`
+gebruiken.** tar-excludes matchen overal in het pad — dat patroon sloot niet
+alleen de root-map `teltonika/` uit, maar óók
+`src/app/api/ingest/teltonika/` (zelfde mapnaam!). Gevolg: de ingest-route
+ontbrak in de build → gps-tcp kreeg **404** op elke AVL-batch →
+`accepted:0` → geen data in de DB → apparaat bleef "offline" op het
+dashboard terwijl IMEI/records wél aankwamen. Controleer de tar-inhoud
+vóór upload:
+
+```bash
+tar -tzf /tmp/gps-deploy-<ref>.tar.gz | grep -E 'ingest/teltonika/route.ts|^teltonika/server.mjs'
+# beide moeten terugkomen
+```
+
+En neem in het health-blok een ingest-routecheck op (400/401 = bestaat,
+404 = rollback):
+
+```bash
+curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/api/ingest/teltonika -H 'Content-Type: application/json' -d '{}'
+```
+
+Even controleren na het uitpakken: `systemctl list-units 'gps-*'` → alle drie
+`active` voor je de swap doet.
+
+### 2. Bouwen vóór de swap, met automatische rollback
+
+```bash
+set -euo pipefail
+WORK=/opt/gps-deploy-$(date +%Y%m%d%H%M%S)
+mkdir -p "$WORK" && tar -xzf /tmp/gps-deploy-<ref>.tar.gz -C "$WORK"
+chown -R gps:gps "$WORK" && cd "$WORK"
+sudo -u gps npm ci
+# env: gps MAG /etc/gps-tracking/gps-web.env NIET lezen (root-only) →
+# migrate als root met geladen env; build krijgt env via sudo -E:
+set -a; . /etc/gps-tracking/gps-web.env; set +a
+npx prisma migrate deploy
+sudo -u gps -E npm run build        # build faalt? → Nog geen swap, productie draait door
+mv /opt/gps-tracking-system /opt/gps-tracking-system.old-<stamp>
+mv "$WORK" /opt/gps-tracking-system
+chown -R gps:gps /opt/gps-tracking-system
+systemctl restart gps-web gps-tcp gps-jobs
+sleep 5
+curl -s http://127.0.0.1:3000/api/health   # moet "status":"ok" (niet alleen de subchecks!)
+# bij falen: rm -rf app; mv old terug; restart; exit 1
+```
+
+Let op: de health-check moet de **globale** `"status":"ok"` matchen — een grep
+op `"status":"ok"` alleen vindt ook de subchecks en mist `degraded`.
+
+---
+
 ## Verschillen met het oude plan (samenvatting)
 
 | Onderdeel | Oud plan (Hetzner/Ubuntu) | Deze server (netcup/Debian) |
@@ -244,4 +324,4 @@ netcup heeft geen Storage Box. Opties:
 | Toegang | SSH-keys | **SCP-Screen → dan SSH-keys zetten (Stap 2)** |
 | Firewall | alleen ufw | **ufw + netcup SCP-firewall (beide openen!)** |
 | Backups | Hetzner Storage Box | **netcup Backup of eigen rsync-offsite** |
-| Domein/TLS | gps.example.com | **jouw domein → certbot; IP-variant alleen test** |
+| Domein/TLS | gps.example.nl | **jouw domein → certbot; IP-variant alleen test** |

@@ -1,14 +1,12 @@
 // Test: idempotente ingest — zelfde record 2× sturen moet 1× opslaan (2e = duplicate).
 // Testhygiene: dynamische timestamps + eigen data en device-state opruimen.
-import { readFileSync } from "node:fs";
+// Let op: dedupe (recordHash) geldt alleen bij het OPSLAAN van punten — dat
+// gebeurt alleen bij een aan een voertuig gekoppeld apparaat. De test koppelt
+// het apparaat daarom tijdelijk aan een eigen fixture-voertuig.
 import { PrismaClient } from "@prisma/client";
-try {
-  const env = readFileSync(new URL("../.env", import.meta.url), "utf8");
-  for (const line of env.split(/\r?\n/)) {
-    const m = line.match(/^([A-Z_]+)="?(.*?)"?\s*$/);
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
-  }
-} catch {}
+import { loadEnv } from "./lib/env.mjs";
+
+loadEnv(); // gedeelde .env-lader (D20)
 
 const IMEI = "868618088364708";
 const NOW = Date.now();
@@ -31,6 +29,20 @@ async function push(records) {
   return { status: res.status, body: await res.json().catch(() => null) };
 }
 
+// ── Setup: apparaat (laten) aanmaken + koppelen aan fixture-voertuig ──
+const prisma = new PrismaClient();
+let dev = await prisma.gpsDevice.findUnique({ where: { imei: IMEI } });
+if (!dev) {
+  dev = await prisma.gpsDevice.create({
+    data: { imei: IMEI, deviceType: "HARDWARE", status: "pending", protocol: "codec8e" },
+  });
+}
+const prevVehicleId = dev.vehicleId;
+const fixture = await prisma.ingestSource.create({
+  data: { name: `dedupe-fixture-${NOW}`, sourceType: "hardware", externalId: `dedupe-${NOW}` },
+});
+await prisma.gpsDevice.update({ where: { id: dev.id }, data: { vehicleId: fixture.id } });
+
 const first = await push([rec]);
 console.log("1e verzending:", JSON.stringify(first.body));
 const second = await push([rec]);
@@ -40,6 +52,7 @@ const ok =
   first.status === 200 &&
   first.body?.accepted === 1 &&
   first.body?.duplicates === 0 &&
+  first.body?.vehicleLinked === true &&
   second.status === 200 &&
   second.body?.accepted === 1 &&
   second.body?.duplicates === 1;
@@ -50,17 +63,20 @@ console.log("gemengde batch (1 nieuw + 1 dubbel):", JSON.stringify(batch.body));
 const okBatch = batch.body?.accepted === 2 && batch.body?.duplicates === 1;
 
 // opruimen: eigen testdata + device-state herstellen
-const prisma = new PrismaClient();
-const dev = await prisma.gpsDevice.findUnique({ where: { imei: IMEI } });
-if (dev) {
-  await prisma.ingestPoint.deleteMany({
-    where: { deviceId: dev.id, recordHash: { not: null }, receivedAt: { gte: new Date(NOW - 300_000) } },
-  });
-  await prisma.gpsDevice.update({
-    where: { id: dev.id },
-    data: { lastFixAt: null, lastLat: null, lastLon: null, lastSpeedMps: null },
-  });
-}
+await prisma.ingestPoint.deleteMany({
+  where: { deviceId: dev.id, recordHash: { not: null }, receivedAt: { gte: new Date(NOW - 300_000) } },
+});
+await prisma.gpsDevice.update({
+  where: { id: dev.id },
+  data: {
+    vehicleId: prevVehicleId,
+    lastFixAt: null,
+    lastLat: null,
+    lastLon: null,
+    lastSpeedMps: null,
+  },
+});
+await prisma.ingestSource.deleteMany({ where: { id: fixture.id } });
 await prisma.$disconnect();
 
 console.log(ok && okBatch ? "TEST GESLAAGD: dedupe werkt" : "TEST MISLUKT");

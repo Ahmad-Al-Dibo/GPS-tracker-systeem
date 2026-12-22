@@ -27,29 +27,53 @@ export default function AlertsPage() {
   const [total, setTotal] = useState(0);
   const [statusFilter, setStatusFilter] = useState("");
   const [severityFilter, setSeverityFilter] = useState("");
+  const [vehicleFilter, setVehicleFilter] = useState("");
+  const [vehicles, setVehicles] = useState<{ id: string; label: string }[]>([]);
   const [selected, setSelected] = useState<EventRow | null>(null);
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const PAGE_SIZE = 100;
 
-  const load = useCallback(async () => {
-    const params = new URLSearchParams();
-    if (statusFilter) params.set("status", statusFilter);
-    if (severityFilter) params.set("severity", severityFilter);
-    try {
-      const res = await fetch(`/api/events?${params}&limit=100`);
-      if (!res.ok) throw new Error(`Fout ${res.status}`);
-      const d = await res.json();
-      setEvents(d.events);
-      setTotal(d.total);
-      setError(null);
-    } catch {
-      setError("Events laden mislukt — getoonde lijst is mogelijk verouderd.");
-    }
-  }, [statusFilter, severityFilter]);
+  const load = useCallback(
+    async (offset = 0, append = false) => {
+      const params = new URLSearchParams();
+      if (statusFilter) params.set("status", statusFilter);
+      if (severityFilter) params.set("severity", severityFilter);
+      if (vehicleFilter) params.set("vehicleId", vehicleFilter);
+      params.set("limit", String(PAGE_SIZE));
+      params.set("offset", String(offset));
+      try {
+        const res = await fetch(`/api/events?${params}`);
+        if (!res.ok) throw new Error(`Fout ${res.status}`);
+        const d = await res.json();
+        setEvents((prev) => (append ? [...prev, ...d.events] : d.events));
+        setTotal(d.total);
+        setError(null);
+      } catch {
+        setError("Events laden mislukt — getoonde lijst is mogelijk verouderd.");
+      } finally {
+        setLoadingMore(false);
+      }
+    },
+    [statusFilter, severityFilter, vehicleFilter]
+  );
 
   useEffect(() => {
-    void load();
+    void load(0);
   }, [load]);
+
+  // Voertuigen voor de filter (eenmalig).
+  useEffect(() => {
+    fetch("/api/vehicles")
+      .then((r) => (r.ok ? r.json() : { vehicles: [] }))
+      .then((d: { vehicles?: { id: string; displayName: string | null; name: string }[] }) => {
+        setVehicles(
+          (d.vehicles ?? []).map((v) => ({ id: v.id, label: v.displayName ?? v.name }))
+        );
+      })
+      .catch(() => {});
+  }, []);
 
   async function updateEvent(id: string, data: Record<string, unknown>) {
     // Alleen bij succes sluiten: bij een fout bleef de vorige versie de modal
@@ -75,6 +99,17 @@ export default function AlertsPage() {
     resolved: "bg-green-50 text-green-700",
     dismissed: "bg-slate-100 text-slate-500",
   };
+  const sevLabel: Record<string, string> = {
+    info: "Info",
+    warning: "Waarschuwing",
+    critical: "Kritiek",
+  };
+  const statusLabel: Record<string, string> = {
+    new: "Nieuw",
+    under_review: "In beoordeling",
+    resolved: "Opgelost",
+    dismissed: "Afgewezen",
+  };
 
   return (
     <div className="p-6">
@@ -84,6 +119,18 @@ export default function AlertsPage() {
           <p className="text-sm text-slate-400">{total} events totaal</p>
         </div>
         <div className="flex gap-2">
+          <select
+            value={vehicleFilter}
+            onChange={(e) => setVehicleFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+          >
+            <option value="">Alle voertuigen</option>
+            {vehicles.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.label}
+              </option>
+            ))}
+          </select>
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
@@ -133,12 +180,12 @@ export default function AlertsPage() {
                 <td className="px-4 py-3">{e.rule.name}</td>
                 <td className="px-4 py-3">
                   <span className={`rounded-full px-2 py-0.5 text-xs ${sevColor[e.severity]}`}>
-                    {e.severity}
+                    {sevLabel[e.severity] ?? e.severity}
                   </span>
                 </td>
                 <td className="px-4 py-3">
                   <span className={`rounded-full px-2 py-0.5 text-xs ${statusColor[e.status]}`}>
-                    {e.status}
+                    {statusLabel[e.status] ?? e.status}
                   </span>
                 </td>
                 <td className="px-4 py-3 text-xs text-slate-400">
@@ -159,6 +206,23 @@ export default function AlertsPage() {
             ))}
           </tbody>
         </table>
+
+        {/* Paginering (Phase 4b) */}
+        {events.length < total && (
+          <div className="border-t border-slate-100 p-3 text-center">
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={() => {
+                setLoadingMore(true);
+                void load(events.length, true);
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm hover:bg-slate-50 disabled:opacity-50"
+            >
+              {loadingMore ? "Laden…" : `Meer laden (${events.length} van ${total})`}
+            </button>
+          </div>
+        )}
         {events.length === 0 && (
           <p className="p-8 text-center text-sm text-slate-400">Geen events.</p>
         )}
@@ -179,7 +243,7 @@ export default function AlertsPage() {
               <div>
                 <p className="text-xs text-slate-400">Ernst</p>
                 <span className={`rounded-full px-2 py-0.5 text-xs ${sevColor[selected.severity]}`}>
-                  {selected.severity}
+                  {sevLabel[selected.severity] ?? selected.severity}
                 </span>
               </div>
               <div>

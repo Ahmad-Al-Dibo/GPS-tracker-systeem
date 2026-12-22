@@ -8,6 +8,8 @@ import MapFilterControl from "@/components/map-filters";
 import { useMapFilters, applyLocationFilters } from "@/lib/map-filters";
 import { toMapVehicles } from "@/lib/map-data";
 import { useIngestSources, useMapLayers } from "@/lib/use-map-data";
+import { apiRequest, jsonRequest } from "@/lib/http";
+import { HistoryPanel } from "@/components/history-panel";
 import type { SelectionMarker } from "@/components/tracking-map";
 
 const TrackingMap = dynamic(() => import("@/components/tracking-map"), {
@@ -24,6 +26,9 @@ export default function LiveMapPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [followId, setFollowId] = useState<string | null>(null);
   const [trail, setTrail] = useState<[number, number][] | null>(null);
+  // Voertuigenlijst als menu op kleine schermen (☰-knop in de header);
+  // op lg+ staat de lijst altijd als vaste kolom links.
+  const [listOpen, setListOpen] = useState(false);
 
   // Gedeelde polling-hooks (voertuigen 5s, lagen 30s — zelfde cadans als voorheen)
   const { sources, error: sourcesError } = useIngestSources(5000);
@@ -54,12 +59,10 @@ export default function LiveMapPage() {
   const shareKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    void fetch("/api/me")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.username) usernameRef.current = d.username;
-      })
-      .catch(() => undefined);
+    // D12: apiRequest vangt netfouten zelf (geen .catch nodig).
+    void apiRequest<{ username?: string }>("/api/me").then((r) => {
+      if (r.ok && r.data.username) usernameRef.current = r.data.username;
+    });
   }, []);
 
   // Zorg dat er een API-key is voor het delen (eenmalig aanmaken, in browser bewaard)
@@ -72,18 +75,18 @@ export default function LiveMapPage() {
       shareKeyRef.current = stored;
       return stored;
     }
-    const res = await fetch("/api/keys", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ label: "Browser-locatie (kaart)" }),
-    });
-    const d = await res.json().catch(() => null);
-    if (!res.ok || !d?.apiKey) {
-      throw new Error(d?.error ?? `Fout ${res.status} bij key aanmaken`);
+    // D12: apiRequest + jsonRequest; netfout → "Netwerkfout" i.p.v. rauwe
+    // fetch-foutmelding, HTTP-fout → bericht van de server.
+    const r = await apiRequest<{ apiKey?: string }>(
+      "/api/keys",
+      jsonRequest("POST", { label: "Browser-locatie (kaart)" })
+    );
+    if (!r.ok || !r.data.apiKey) {
+      throw new Error(r.ok ? "Geen API-key in response" : r.error);
     }
-    localStorage.setItem("gps_browser_share_key", d.apiKey);
-    shareKeyRef.current = d.apiKey as string;
-    return d.apiKey as string;
+    localStorage.setItem("gps_browser_share_key", r.data.apiKey);
+    shareKeyRef.current = r.data.apiKey;
+    return r.data.apiKey;
   }, []);
 
   const startShare = useCallback(async () => {
@@ -117,15 +120,19 @@ export default function LiveMapPage() {
           sampledAt: p.timestamp,
         });
         try {
-          const res = await fetch("/api/ingest", {
+          // D12: apiRequest; melding onderscheidt HTTP-fout vs netwerkfout
+          // (zelfde teksten als voorheen).
+          const r = await apiRequest("/api/ingest", {
             method: "POST",
             headers: { "Content-Type": "application/json", "X-API-Key": key },
             body,
           });
           setShareStatus(
-            res.ok
+            r.ok
               ? `Deelt locatie — laatst ${new Date().toLocaleTimeString("nl-NL")}`
-              : `Versturen mislukt (${res.status})`
+              : r.status != null
+                ? `Versturen mislukt (${r.status})`
+                : "Netwerkfout bij versturen"
           );
         } catch {
           setShareStatus("Netwerkfout bij versturen");
@@ -175,45 +182,24 @@ export default function LiveMapPage() {
     [router]
   );
 
-  // Sequence-guard: een trage trail-request van een vorig voertuig mag de
-  // trail van de huidige selectie niet overschrijven (of bij fout blijven
-  // staan als verkeerde lijn onder een nieuwe selectie).
-  const trailSeqRef = useRef(0);
-  const selectSource = useCallback(
-    async (id: string) => {
-      setSelectedId(id);
-      const seq = ++trailSeqRef.current;
-      const src = sources.find((s) => s.id === id);
-      if (!src) return;
-      try {
-        const res = await fetch(
-          `/api/ingest/sources/${encodeURIComponent(src.name)}?limit=200`
-        );
-        if (seq !== trailSeqRef.current) return;
-        if (!res.ok) {
-          setTrail(null);
-          return;
-        }
-        const d = await res.json();
-        if (seq !== trailSeqRef.current) return;
-        setTrail(
-          d.trail.map((p: { latitude: number; longitude: number }) => [
-            p.latitude,
-            p.longitude,
-          ])
-        );
-      } catch {
-        if (seq === trailSeqRef.current) setTrail(null);
-      }
-    },
-    [sources]
-  );
+  // Trail (route) wordt geladen door het HistoryPanel bij selectie — zie
+  // onTrail hieronder; hier alleen de selectie zelf.
+  const selectSource = useCallback((id: string) => {
+    setSelectedId(id);
+    // Kleine schermen: lijst sluiten na selectie zodat de kaart met het
+    // geselecteerde voertuig meteen zichtbaar is.
+    setListOpen(false);
+  }, []);
 
   const mapVehicles = useMemo(() => toMapVehicles(sources), [sources]);
+  const selectedSource = useMemo(
+    () => sources.find((s) => s.id === selectedId) ?? null,
+    [sources, selectedId]
+  );
   const error = sourcesError ?? layersError;
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col lg:h-[calc(100dvh-64px)] lg:overflow-hidden">
       {/* Header met gradient — stapelt netjes op mobiel */}
       <div className="flex flex-col gap-3 border-b border-blue-100 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <div>
@@ -228,6 +214,21 @@ export default function LiveMapPage() {
           )}
         </div>
         <div className="flex flex-row flex-wrap items-center gap-2">
+          {/* Menu-lijst (alleen < lg): opent/sluit de voertuigenlijst */}
+          <button
+            type="button"
+            aria-expanded={listOpen}
+            aria-label={listOpen ? "Voertuigenlijst sluiten" : "Voertuigenlijst openen"}
+            onClick={() => setListOpen((o) => !o)}
+            className="flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-white px-4 py-2.5 text-sm font-semibold text-blue-700 shadow-sm transition hover:bg-blue-50 lg:hidden"
+          >
+            <span aria-hidden="true" className="flex flex-col gap-[3px]">
+              <span className="block h-0.5 w-4 rounded-full bg-blue-700" />
+              <span className="block h-0.5 w-4 rounded-full bg-blue-700" />
+              <span className="block h-0.5 w-4 rounded-full bg-blue-700" />
+            </span>
+            {listOpen ? "Sluiten" : "Voertuigen"}
+          </button>
           <button
             onClick={() => (sharing ? stopShare() : void startShare())}
             className={`flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-sm font-semibold shadow-sm transition sm:flex-none ${
@@ -244,10 +245,36 @@ export default function LiveMapPage() {
         </div>
       </div>
 
-      {/* Mobiel: kaart eerst (vaste hoogte), lijst eronder. Desktop: lijst links, kaart rechts. */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[320px_1fr]">
-        {/* Voertuigenlijst — licht thema, begrensde hoogte op mobiel */}
-        <aside className="max-h-[38vh] overflow-y-auto border-b border-slate-200 bg-gradient-to-b from-slate-50 to-white p-3 order-2 lg:order-1 lg:max-h-none lg:border-b-0 lg:border-r">
+      {/* Mobiel: kaart eerst (vaste hoogte), lijst als ☰-drawer. Desktop: lijst links, kaart rechts. */}
+      {listOpen && (
+        <div
+          className="fixed inset-0 z-[105] bg-black/50 lg:hidden"
+          onClick={() => setListOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[320px_1fr] lg:grid-rows-[minmax(0,1fr)]">
+        {/* Voertuigenlijst — vast kolom op lg+; drawer op kleinere schermen */}
+        <aside
+          className={`order-2 min-h-0 overflow-y-auto border-slate-200 bg-white p-3 lg:order-1 lg:block lg:max-h-none lg:border-b-0 lg:border-r ${
+            listOpen
+              ? "fixed inset-y-0 left-0 z-[110] block w-[86vw] max-w-[340px] border-r shadow-2xl lg:static lg:z-auto lg:w-auto lg:max-w-none lg:shadow-none"
+              : "hidden max-h-[38vh] border-b"
+          }`}
+        >
+          <div className="mb-2 flex items-center justify-between lg:hidden">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Voertuigen
+            </p>
+            <button
+              type="button"
+              aria-label="Lijst sluiten"
+              onClick={() => setListOpen(false)}
+              className="rounded-lg border border-slate-200 px-2.5 py-1 text-sm text-slate-600 hover:bg-slate-50"
+            >
+              ✕
+            </button>
+          </div>
           <ul className="flex flex-col gap-2">
             {sources.map((s) => (
               <li
@@ -321,6 +348,18 @@ export default function LiveMapPage() {
               </li>
             )}
           </ul>
+
+          {/* Geschiedenis-/routepaneel (uitgebreide details bij selectie) */}
+          {selectedSource && (
+            <div className="mt-3 border-t border-slate-200 pt-3">
+              <HistoryPanel
+                sourceId={selectedSource.id}
+                sourceName={selectedSource.name}
+                vehicleName={selectedSource.displayName || selectedSource.name}
+                onTrail={setTrail}
+              />
+            </div>
+          )}
         </aside>
 
         {/* Kaart — gegarandeerde hoogte op mobiel, vult desktop */}

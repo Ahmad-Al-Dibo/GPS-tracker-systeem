@@ -11,6 +11,7 @@ import { validateApiKey } from "@/lib/api-keys";
 import { logger, correlationId, logRequest } from "@/lib/logger";
 import { logAudit } from "@/lib/audit";
 import { createRateLimiter } from "@/lib/rate-limit";
+import { clientIp } from "@/lib/client-ip";
 import {
   generateTrackerKey,
   trackerMetadataSchema,
@@ -33,10 +34,7 @@ export async function POST(req: NextRequest) {
   const reqId = correlationId(req);
   logRequest(req, reqId, { route: "trackers/enroll" });
 
-  const ip =
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip") ||
-    "unknown";
+  const ip = clientIp(req);
   if (limiter.isLimited(`enroll:${ip}`, MAX_ENROLLS_PER_IP)) {
     return NextResponse.json(
       { error: "Te veel registratiepogingen; probeer later opnieuw." },
@@ -80,8 +78,13 @@ export async function POST(req: NextRequest) {
 
     if (existing) {
       // Alleen de eigenaar (of admin) mag opnieuw enrolen → key-rotatie.
-      const isOwner = existing.ownerUserId === ownerUserId || existing.ownerUserId === null;
-      if (!isOwner && key.user.role !== "admin") {
+      // Een ownerloze tracker (ownerUserId = null) is NIET vrij te claimen
+      // door een willekeurige API-key — alleen een admin mag die beheren
+      // (null-owner-fix, zie docs/audits/CODE-REVIEW-2026-11-19.md #3).
+      const isOwner = existing.ownerUserId === ownerUserId;
+      const adminMayManageOrphan =
+        key.user.role === "admin" && existing.ownerUserId === null;
+      if (!isOwner && !adminMayManageOrphan) {
         limiter.record(`enroll:${ip}`);
         logger.warn("enroll denied: installId belongs to another owner", {
           reqId,
@@ -106,7 +109,8 @@ export async function POST(req: NextRequest) {
         where: { id: existing.id },
         data: {
           deviceSecretHash: hash, // rotatie: oud wordt ongeldig
-          ...(existing.ownerUserId === null ? { ownerUserId } : {}),
+          // Claim ownerloze rij alleen als admin-beheer (anders geen wijziging).
+          ...(existing.ownerUserId === null && adminMayManageOrphan ? { ownerUserId } : {}),
           ...(existing.sourceType !== "mobile" ? { sourceType: "mobile" } : {}),
           deviceMetadata: update.deviceMetadata,
           ...(update.displayName ? { displayName: update.displayName } : {}),
@@ -144,21 +148,33 @@ export async function POST(req: NextRequest) {
       installId
     );
 
-    const created = await prisma.ingestSource.create({
-      data: {
-        name,
-        displayName: deviceName ?? null,
-        externalId: installId,
-        sourceType: "mobile",
-        trackerSource: "app",
-        verificationStatus: "unverified",
-        firstSeenAt: new Date(),
-        ownerUserId,
-        deviceSecretHash: hash,
-        deviceMetadata: update.deviceMetadata,
-        iconEmoji: "📱",
-      },
-    });
+    // B14-fix: gelijktijdige enrolment met hetzelfde installId → P2002 → 409.
+    let created;
+    try {
+      created = await prisma.ingestSource.create({
+        data: {
+          name,
+          displayName: deviceName ?? null,
+          externalId: installId,
+          sourceType: "mobile",
+          trackerSource: "app",
+          verificationStatus: "unverified",
+          firstSeenAt: new Date(),
+          ownerUserId,
+          deviceSecretHash: hash,
+          deviceMetadata: update.deviceMetadata,
+          iconEmoji: "📱",
+        },
+      });
+    } catch (err) {
+      if ((err as { code?: string })?.code === "P2002") {
+        return NextResponse.json(
+          { error: "Dit installId is al geregistreerd — probeer opnieuw" },
+          { status: 409 }
+        );
+      }
+      throw err;
+    }
 
     logger.warn("mobile tracker auto-registered (unverified)", {
       reqId,

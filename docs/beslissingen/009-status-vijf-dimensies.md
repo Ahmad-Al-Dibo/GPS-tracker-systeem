@@ -1,5 +1,9 @@
 # Beslissing 009 — Statusmodel: vijf dimensies, niet één veld
 
+> **SUPERSEDED** — gerealiseerd als afgeleide status in `lib/tracking-state.ts`
+> (fresh/stale/no_fix/offline), niet als vijf opgeslagen dimensies. Zie
+> `docs/STATUS.md`.
+
 **Datum:** 2026-10-11  
 **Status:** vastgelegd  
 **Bron:** ontwerp §4.2

@@ -5,15 +5,27 @@
 //     voor backward compatibility).
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { createHash } from "node:crypto";
+import type { IngestSource } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { ingestLocationSchema } from "@/lib/validation";
+import {
+  ingestLocationSchema,
+  ingestBatchSchema,
+} from "@/lib/validation";
 import { validateApiKey } from "@/lib/api-keys";
-import { processIngest } from "@/lib/rules/events";
+import { publishIngestSideEffects } from "@/lib/ingest-effects";
+import { createRateLimiter } from "@/lib/rate-limit";
 import {
   hashTrackerKey,
   trackerMetadataSchema,
   deviceMetadataUpdate,
 } from "@/lib/tracker-identity";
+
+// Rate-limit per credentieel (trackerKey of API-key): max zendingen per uur.
+// Ruim bemeten voor echte apparaten (zelfs 1 record/10 s = 360/uur), maar
+// niet onbeperkt (CODE-REVIEW #4).
+const ingestLimiter = createRateLimiter(60 * 60_000);
+const MAX_INGEST_PER_HOUR = 1200;
 
 /** Payload van de mobiele app (X-Tracker-Key-pad). */
 const trackerIngestSchema = z.object({
@@ -32,7 +44,171 @@ const trackerIngestSchema = z.object({
   metadata: trackerMetadataSchema.optional(),
 });
 
-async function trackerIngest(req: NextRequest, trackerKey: string) {
+/**
+ * Bulk-ingest (feature 4.8): verwerkt de offline-queue van de app in één
+ * zending. Garanties:
+ *  - chronologische volgorde (gesorteerd op sampledAt) zodat de km-stand
+ *    en afstandsregistratie oplopen in de juiste richting;
+ *  - idempotentie per punt via content-hash (sourceId|lat|lon|sampledAt) —
+ *    een verloren ACK en opnieuw sturen geeft geen dubbele rijen;
+ *  - sampledAt-garantie: ouder punten overschrijden de actuele positie en
+ *    km-stand niet (conditional update, B-03);
+ *  - side-effects (regels/SSE/geofence) alleen voor het meest recente punt —
+ *    een flush van historische data mag geen meldingen-storm veroorzaken;
+ *  - rate-limit: bulk telt mee (gewogen geregistreerd).
+ */
+async function trackerBulkIngest(
+  body: unknown,
+  source: IngestSource,
+  limiterKey: string
+) {
+  const parsed = ingestBatchSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { accepted: false, error: "Ongeldige bulk-payload", details: parsed.error.flatten() },
+      { status: 400 }
+    );
+  }
+  const installId = (body as { installId?: string }).installId;
+  if (installId && source.externalId && installId !== source.externalId) {
+    return NextResponse.json(
+      { accepted: false, error: "installId hoort niet bij deze trackerKey" },
+      { status: 403 }
+    );
+  }
+
+  const receivedAt = new Date();
+
+  // Chronologisch + sampledAt-guard (geen toekomstige tijdstempels).
+  const points = parsed.data.points
+    .map((p) => {
+      let sampledAt = receivedAt;
+      if (p.timestamp != null) {
+        const n = typeof p.timestamp === "number" ? p.timestamp : Date.parse(p.timestamp);
+        if (!Number.isNaN(n) && n <= receivedAt.getTime() + 5 * 60_000) {
+          sampledAt = new Date(n);
+        }
+      }
+      const hash = createHash("sha256")
+        .update(`${source.id}|${p.latitude}|${p.longitude}|${sampledAt.getTime()}`)
+        .digest("hex");
+      return { ...p, sampledAt, hash };
+    })
+    .sort((a, b) => a.sampledAt.getTime() - b.sampledAt.getTime());
+
+  // Idempotentie per punt: content-hash al opgeslagen?
+  const existing = await prisma.ingestPoint.findMany({
+    where: { sourceId: source.id, recordHash: { in: points.map((p) => p.hash) } },
+    select: { recordHash: true },
+  });
+  const seen = new Set(existing.map((e) => e.recordHash));
+  const toCreate = points.filter((p) => !seen.has(p.hash));
+  const duplicates = points.length - toCreate.length;
+
+  if (toCreate.length > 0) {
+    await prisma.ingestPoint.createMany({
+      data: toCreate.map((p) => ({
+        sourceId: source.id,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        speedMps: p.speedMps ?? null,
+        accuracyMeters: p.accuracyMeters ?? null,
+        altitude: p.altitude ?? null,
+        heading: p.heading != null ? Math.round(p.heading) : null,
+        sampledAt: p.sampledAt,
+        receivedAt,
+        recordHash: p.hash,
+      })),
+      skipDuplicates: true,
+    });
+  }
+
+  // Afstand: pad vanaf de laatste afstandsregistratie langs de NIEUWE punten
+  // (alleen punten ná lastCalcAt tellen mee — ouder materiaal mag de stand
+  // niet beïnvloeden, B-03).
+  const latest = points[points.length - 1];
+  const forCalc = toCreate.filter(
+    (p) => source.lastCalcAt == null || p.sampledAt.getTime() > source.lastCalcAt.getTime()
+  );
+  let totalM = 0;
+  let prevLat = source.lastCalcLat;
+  let prevLon = source.lastCalcLon;
+  let prevAt = source.lastCalcAt;
+  const { calculateDistanceDelta } = await import("@/lib/distance");
+  for (const p of forCalc) {
+    const delta = calculateDistanceDelta(
+      prevLat,
+      prevLon,
+      prevAt,
+      p.latitude,
+      p.longitude,
+      p.sampledAt
+    );
+    totalM += delta.distanceM;
+    prevLat = p.latitude;
+    prevLon = p.longitude;
+    prevAt = p.sampledAt;
+  }
+
+  // Source-state: het meest recente punt wint (conditional update, B25/B03).
+  const positionData = {
+    latitude: latest.latitude,
+    longitude: latest.longitude,
+    speedMps: latest.speedMps ?? source.speedMps,
+    accuracyMeters: latest.accuracyMeters ?? source.accuracyMeters,
+    sampledAt: latest.sampledAt,
+    receivedAt,
+    ...(latest.altitude != null ? { lastAltitude: latest.altitude } : {}),
+    ...(latest.heading != null ? { lastHeading: Math.round(latest.heading) } : {}),
+    ...(latest.batteryLevel != null ? { lastBatteryLevel: latest.batteryLevel } : {}),
+  };
+  const applied = await prisma.ingestSource.updateMany({
+    where: {
+      id: source.id,
+      OR: [{ lastCalcAt: null }, { lastCalcAt: { lt: latest.sampledAt } }],
+    },
+    data: {
+      ...positionData,
+      lastCalcLat: latest.latitude,
+      lastCalcLon: latest.longitude,
+      lastCalcAt: latest.sampledAt,
+      totalDistanceKm: { increment: totalM / 1000 },
+      currentKm: { increment: totalM / 1000 },
+    },
+  });
+  // applied.count === 0 → de flush is volledig ouder dan de laatste stand:
+  // de actuele positie en km-stand NIET overschrijven (sampledAt-garantie,
+  // B-03). De punten zijn wel als GPS-geschiedenis bewaard.
+
+  // Side-effects alleen voor het meest recente punt én alleen als de flush
+  // actueel was (applied.count > 0) — een volledig verouderde flush mag geen
+  // regels/meldingen/SSE over historische posities triggeren.
+  if (applied.count > 0) {
+    await publishIngestSideEffects({
+      prev: source,
+      next: {
+        latitude: latest.latitude,
+        longitude: latest.longitude,
+        speedMps: latest.speedMps ?? null,
+        sampledAt: latest.sampledAt,
+        receivedAt,
+        heading: latest.heading ?? null,
+      },
+    });
+  }
+
+  // Rate-limit meerekenen: bulk telt als points.length zendingen.
+  for (let i = 1; i < points.length; i++) ingestLimiter.record(limiterKey);
+
+  return NextResponse.json({
+    accepted: points.length,
+    stored: toCreate.length,
+    duplicates,
+    trackerId: source.id,
+  });
+}
+
+async function trackerIngest(req: NextRequest, trackerKey: string, limiterKey: string) {
   const source = await prisma.ingestSource.findUnique({
     where: { deviceSecretHash: hashTrackerKey(trackerKey) },
   });
@@ -51,6 +227,12 @@ async function trackerIngest(req: NextRequest, trackerKey: string) {
   }
 
   const body = await req.json().catch(() => null);
+
+  // ── Bulk-pad (feature 4.8): offline-queue van de mobiele app ──
+  if (body && typeof body === "object" && Array.isArray((body as { points?: unknown }).points)) {
+    return trackerBulkIngest(body, source, limiterKey);
+  }
+
   const parsed = trackerIngestSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -110,40 +292,59 @@ async function trackerIngest(req: NextRequest, trackerKey: string) {
       sampledAt
     );
 
-    await prisma.ingestSource.update({
-      where: { id: source.id },
+    // B25-fix: conditional update — alleen afstand/lastCalc bijwerken als dit
+    // frame NIEUWER is dan de laatste afstandsregistratie; een gelijktijdige
+    // batch is dan al verwerkt en zou kilometers dubbel tellen.
+    const positionData = {
+      latitude: d.latitude,
+      longitude: d.longitude,
+      speedMps: d.speedMps ?? source.speedMps,
+      accuracyMeters: d.accuracyMeters ?? source.accuracyMeters,
+      sampledAt,
+      receivedAt,
+      ...(d.altitude != null ? { lastAltitude: d.altitude } : {}),
+      ...(d.heading != null ? { lastHeading: d.heading } : {}),
+      ...(d.batteryLevel != null ? { lastBatteryLevel: d.batteryLevel } : {}),
+      ...(metadataUpdate
+        ? {
+            deviceMetadata: metadataUpdate.deviceMetadata,
+            ...(metadataUpdate.displayName ? { displayName: metadataUpdate.displayName } : {}),
+          }
+        : {}),
+    };
+    const applied = await prisma.ingestSource.updateMany({
+      where: {
+        id: source.id,
+        OR: [{ lastCalcAt: null }, { lastCalcAt: { lt: sampledAt } }],
+      },
       data: {
-        latitude: d.latitude,
-        longitude: d.longitude,
-        speedMps: d.speedMps ?? source.speedMps,
-        accuracyMeters: d.accuracyMeters ?? source.accuracyMeters,
-        sampledAt,
-        receivedAt,
-        ...(d.altitude != null ? { lastAltitude: d.altitude } : {}),
-        ...(d.heading != null ? { lastHeading: d.heading } : {}),
-        ...(d.batteryLevel != null ? { lastBatteryLevel: d.batteryLevel } : {}),
-        ...(metadataUpdate
-          ? {
-              deviceMetadata: metadataUpdate.deviceMetadata,
-              ...(metadataUpdate.displayName ? { displayName: metadataUpdate.displayName } : {}),
-            }
-          : {}),
+        ...positionData,
         lastCalcLat: d.latitude,
         lastCalcLon: d.longitude,
         lastCalcAt: sampledAt,
-        totalDistanceKm: (source.totalDistanceKm ?? 0) + delta.distanceM / 1000,
-        currentKm:
-          (source.currentKm ?? source.startingKm ?? 0) + delta.distanceM / 1000,
+        // Atomair increment (race-fix, CODE-REVIEW #8).
+        totalDistanceKm: { increment: delta.distanceM / 1000 },
+        currentKm: { increment: delta.distanceM / 1000 },
       },
     });
-
-    // Regel-evaluatie (fire-and-forget) — zelfde pad als legacy/hardware.
-    if (!source.deletedAt) {
-      const refreshed = { ...source, latitude: d.latitude, longitude: d.longitude, sampledAt, receivedAt };
-      processIngest(refreshed).catch((err) => {
-        console.error("Rule evaluation failed:", err);
-      });
+    if (applied.count === 0) {
+      // Out-of-order/concurrent frame: positie en metadata wél bijwerken,
+      // afstand overslaan.
+      await prisma.ingestSource.update({ where: { id: source.id }, data: positionData });
     }
+
+    // Gedeelde side-effects (D7): regels + SSE + geofence in één implementatie.
+    await publishIngestSideEffects({
+      prev: source,
+      next: {
+        latitude: d.latitude,
+        longitude: d.longitude,
+        speedMps: d.speedMps ?? null,
+        sampledAt,
+        receivedAt,
+        heading: d.heading,
+      },
+    });
 
     return NextResponse.json({
       accepted: true,
@@ -162,8 +363,26 @@ async function trackerIngest(req: NextRequest, trackerKey: string) {
 export async function POST(req: NextRequest) {
   // ── Pad 1: mobiele app met eigen trackerKey (Phase 2) ──
   const trackerKey = req.headers.get("x-tracker-key");
+
+  // Uniforme rate-limit per credentieel (beide paden): een geldige key kon
+  // eerder onbeperkt records produceren (CODE-REVIEW #4).
+  const rawCredential = trackerKey ?? req.headers.get("x-api-key") ??
+    req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+  let limiterKey = "";
+  if (rawCredential) {
+    const credHash = createHash("sha256").update(rawCredential).digest("hex").slice(0, 16);
+    limiterKey = `ingest:${credHash}`;
+    if (ingestLimiter.isLimited(limiterKey, MAX_INGEST_PER_HOUR)) {
+      return NextResponse.json(
+        { accepted: false, error: "Te veel zendingen; probeer later opnieuw" },
+        { status: 429 }
+      );
+    }
+    ingestLimiter.record(limiterKey);
+  }
+
   if (trackerKey) {
-    return trackerIngest(req, trackerKey);
+    return trackerIngest(req, trackerKey, limiterKey);
   }
 
   // ── Pad 2: legacy X-API-Key + name-upsert (browser-delen e.d.) ──
@@ -222,54 +441,98 @@ export async function POST(req: NextRequest) {
   // throw met stacktrace in de logs).
   try {
     // Idempotentie: zelfde event_id → geen nieuw punt (herverzending app).
+    // B15-fix: GLOBAAL dedupen — de DB-constraint op eventId is globaal
+    // (@unique), niet eigenaar-scoped; de oude eigenaar-scoped check miste
+    // conflicten en de upsert liep dan op een P2002 → 500.
     if (eventId) {
-      const existing = await prisma.ingestSource.findFirst({
-        where: { eventId, ownerUserId: userId },
+      const existingEvent = await prisma.ingestSource.findFirst({
+        where: { eventId },
       });
-      if (existing) {
+      if (existingEvent) {
+        const eventOwned =
+          existingEvent.ownerUserId === userId ||
+          (existingEvent.ownerUserId == null && keyRecord.user.role === "admin");
+        if (!eventOwned) {
+          return NextResponse.json(
+            { accepted: false, error: "event_id is al in gebruik door een andere bron" },
+            { status: 409 }
+          );
+        }
         return NextResponse.json({
           accepted: true,
           duplicate: true,
-          name: existing.name,
+          name: existingEvent.name,
         });
       }
     }
 
     // Multi-tenancy: een bron (naam) hoort bij één eigenaar. Een andere
     // key-eigenaar mag een bestaande bron NIET overnemen (takeover-fix).
+    // Ook een ownerloze bron (ownerUserId = null, bv. na gebruikersverwijdering)
+    // is NIET vrij te schrijven — alleen een admin-key mag die beheren,
+    // consistent met api-helpers/ingest-sources (null-owner-fix).
     const existing = await prisma.ingestSource.findUnique({ where: { name: d.name } });
-    if (existing && existing.ownerUserId != null && existing.ownerUserId !== userId) {
-      return NextResponse.json(
-        { accepted: false, error: "Deze bronnaam is al in gebruik door een andere eigenaar" },
-        { status: 403 }
-      );
+    if (existing) {
+      const ownsSource = existing.ownerUserId === userId;
+      const adminMayManageOrphan =
+        keyRecord.user.role === "admin" && existing.ownerUserId == null;
+      if (!ownsSource && !adminMayManageOrphan) {
+        return NextResponse.json(
+          { accepted: false, error: "Deze bronnaam is al in gebruik door een andere eigenaar" },
+          { status: 403 }
+        );
+      }
     }
 
-    const source = await prisma.ingestSource.upsert({
-      where: { name: d.name },
-      update: {
-        latitude: d.latitude,
-        longitude: d.longitude,
-        accuracyMeters: d.accuracyMeters ?? null,
-        speedMps: d.speedMps ?? null,
-        sampledAt,
-        receivedAt,
-        eventId,
-        // ownerUserId NIET overschrijven: eigenaarschap blijft stabiel
-        lastError: null,
-      },
-      create: {
-        name: d.name,
-        ownerUserId: userId,
-        latitude: d.latitude,
-        longitude: d.longitude,
-        accuracyMeters: d.accuracyMeters ?? null,
-        speedMps: d.speedMps ?? null,
-        sampledAt,
-        receivedAt,
-        eventId,
-      },
-    });
+    const sourceData = {
+      latitude: d.latitude,
+      longitude: d.longitude,
+      accuracyMeters: d.accuracyMeters ?? null,
+      speedMps: d.speedMps ?? null,
+      sampledAt,
+      receivedAt,
+      eventId,
+    };
+
+    // B14-fix: check-then-create racet — de upsert kon (INSERT ... ON CONFLICT)
+    // de rij van een ANDERE eigenaar bijwerken (takeover) of met P2002 → 500
+    // eindigen. Nu: expliciete create met P2002-afvangen + eigenaarscheck.
+    let source;
+    if (existing) {
+      source = await prisma.ingestSource.update({
+        where: { name: d.name },
+        data: { ...sourceData, lastError: null },
+      });
+    } else {
+      try {
+        source = await prisma.ingestSource.create({
+          data: { name: d.name, ownerUserId: userId, ...sourceData },
+        });
+      } catch (err) {
+        if ((err as { code?: string })?.code !== "P2002") throw err;
+        const winner = await prisma.ingestSource.findUnique({ where: { name: d.name } });
+        if (!winner) {
+          // Naam bestaat nog steeds niet → het conflict zat op eventId.
+          return NextResponse.json(
+            { accepted: false, error: "event_id is al in gebruik door een andere bron" },
+            { status: 409 }
+          );
+        }
+        const winnerOwned =
+          winner.ownerUserId === userId ||
+          (winner.ownerUserId == null && keyRecord.user.role === "admin");
+        if (!winnerOwned) {
+          return NextResponse.json(
+            { accepted: false, error: "Deze bronnaam is al in gebruik door een andere eigenaar" },
+            { status: 403 }
+          );
+        }
+        source = await prisma.ingestSource.update({
+          where: { name: d.name },
+          data: { ...sourceData, lastError: null },
+        });
+      }
+    }
 
     await prisma.ingestPoint.create({
       data: {
@@ -295,31 +558,42 @@ export async function POST(req: NextRequest) {
         sampledAt
       );
 
-      const newTotal = (source.totalDistanceKm ?? 0) + delta.distanceM / 1000;
-      const newCurrent = (source.currentKm ?? source.startingKm ?? 0) + delta.distanceM / 1000;
-
-      await prisma.ingestSource.update({
-        where: { id: source.id },
+      // B25-fix: conditional update — alleen bijwerken als dit frame nieuwer is
+      // dan de laatste afstandsregistratie (gelijktijdige batches tellen niet
+      // dubbel; bij een ouder frame wordt de afstand overgeslagen).
+      await prisma.ingestSource.updateMany({
+        where: {
+          id: source.id,
+          OR: [{ lastCalcAt: null }, { lastCalcAt: { lt: sampledAt } }],
+        },
         data: {
           lastCalcLat: d.latitude,
           lastCalcLon: d.longitude,
           lastCalcAt: sampledAt,
-          totalDistanceKm: newTotal,
-          currentKm: newCurrent,
+          // Atomair increment (race-fix, CODE-REVIEW #8).
+          totalDistanceKm: { increment: delta.distanceM / 1000 },
+          currentKm: { increment: delta.distanceM / 1000 },
         },
       });
     } catch {
       // Afstandberekening mag ingest niet blokkeren
     }
 
-    // Rule-evaluatie + event-detectie (fire-and-forget; blokkeert ingest niet)
-    // Soft delete: voor verwijderde voertuigen geen regel-events/meldingen —
-    // posities worden wel bijgehouden zodat de GPS-geschiedenis bewaard blijft.
-    if (!source.deletedAt) {
-      processIngest(source).catch((err) => {
-        console.error("Rule evaluation failed:", err);
-      });
-    }
+    // Gedeelde side-effects (D7): regels + SSE + geofence in één implementatie.
+    // `existing` is de rij vóór de upsert (prev-positie voor geofence-overgangen);
+    // bij create is er geen vorige positie → prev valt terug op `source` (dan
+    // is prev == next en meldt geofence-notify niets, zoals voorheen).
+    await publishIngestSideEffects({
+      prev: existing ?? source,
+      next: {
+        latitude: d.latitude,
+        longitude: d.longitude,
+        speedMps: d.speedMps ?? null,
+        sampledAt,
+        receivedAt,
+        heading: d.heading,
+      },
+    });
 
     return NextResponse.json({
       accepted: true,

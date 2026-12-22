@@ -2,7 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-helpers";
-import { logAudit } from "@/lib/audit";
+import { restoreEntity } from "@/lib/soft-delete";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -12,16 +12,22 @@ export async function POST(_req: NextRequest, { params }: Params) {
 
   const { id } = await params;
   const location = await prisma.managedLocation.findUnique({ where: { id } });
-  if (!location) return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
-  if (!location.deletedAt) {
-    return NextResponse.json({ error: "Staat niet in de prullenbak" }, { status: 400 });
-  }
 
-  const restored = await prisma.managedLocation.update({
-    where: { id },
-    data: { deletedAt: null },
+  // D5: gedeelde restore-semantiek (404/400 + audit); ownership-guard (B10)
+  // als authorize-closure.
+  return restoreEntity({
+    row: location,
+    authorize: (row) =>
+      auth.user.role !== "admin" && row.createdById !== auth.user.id
+        ? NextResponse.json({ error: "Geen toegang tot deze locatie" }, { status: 403 })
+        : null,
+    apply: () => prisma.managedLocation.update({ where: { id }, data: { deletedAt: null } }),
+    actorId: auth.user.id,
+    auditAction: "location.restored",
+    targetType: "location",
+    targetId: id,
+    auditDetail: { name: location?.name },
+    response: (restored) =>
+      NextResponse.json({ ok: true, id: restored.id, name: restored.name }),
   });
-  await logAudit(auth.user.id, "location.restored", "location", id, { name: location.name });
-
-  return NextResponse.json({ ok: true, id: restored.id, name: restored.name });
 }

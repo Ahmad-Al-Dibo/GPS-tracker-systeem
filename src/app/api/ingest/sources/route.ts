@@ -1,7 +1,7 @@
 // GET /api/ingest/sources — eigen bronnen (sessie) of alle (admin)
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getAuth } from "@/lib/auth-session";
+import { requireAuth } from "@/lib/api-helpers";
 import {
   sourceTrackingState,
   legacyStatusLabel,
@@ -10,12 +10,15 @@ import {
 } from "@/lib/tracking-state";
 
 export async function GET() {
-  const auth = await getAuth();
+  // B21-fix: deze route gebruikte getAuth() en gaf bij geen sessie een
+  // niet-bestaande eigenaar mee → {sources:[]} in plaats van 401. Nu dezelfde
+  // requireAuth als alle andere handlers (proxy blijft extra laag).
+  const { auth, res } = await requireAuth();
+  if (res) return res;
 
-  // Zonder sessie: alleen admin-toegang geweigerd; publiek leeg
   // Soft delete: verwijderde voertuigen niet in actieve lijst/selecties
   const where: Record<string, unknown> =
-    auth?.user.role === "admin" ? {} : auth ? { ownerUserId: auth.user.id } : { ownerUserId: "00000000-0000-0000-0000-000000000000" };
+    auth!.user.role === "admin" ? {} : { ownerUserId: auth!.user.id };
   where.deletedAt = null;
 
   const now = Date.now();
@@ -39,6 +42,8 @@ export async function GET() {
       speedMps: s.speedMps,
       // SPEED-CONTRACT: speedKmh = alleen live snelheid (null als niet vers).
       speedKmh: speedLiveKmh,
+      // GPS-richting (FMC920 heading → lastHeading) voor rotatie van het auto-icoon
+      heading: s.lastHeading ?? null,
       lastSpeedKmh: lastKnownSpeedKmh(s.speedMps),
       moving: speedLiveKmh != null && s.speedMps != null && s.speedMps >= 1.0,
       sampledAt: s.sampledAt?.toISOString() ?? null,

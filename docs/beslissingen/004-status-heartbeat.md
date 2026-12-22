@@ -1,5 +1,8 @@
 # Beslissing 004 — 4-staten model + heartbeat-timeout
 
+> **SUPERSEDED** — geen heartbeat meer in het systeem (`presence.ts` heeft geen
+> aanroepers); status komt van `lib/tracking-state`. Zie `docs/STATUS.md`.
+
 **Datum:** 2026-10-10  
 **Status:** vastgelegd  
 **Context:** Eén boolean `active` beschrijft tab-open, sharing, netwerk en logout niet apart.

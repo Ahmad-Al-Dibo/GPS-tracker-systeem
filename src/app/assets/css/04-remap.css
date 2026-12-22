@@ -1,0 +1,50 @@
+/* Dark remap of light Tailwind classes + gradients + Leaflet bar - cut from globals.css (lines 370-417); changing content breaks the cascade. */
+/* ─── Donkere remap van lichte Tailwind-klassen (buiten @layer → wint) ─── */
+.bg-white { background-color: rgba(24, 24, 27, 0.9); }
+.bg-slate-50 { background-color: rgba(39, 39, 42, 0.55); }
+.bg-slate-100 { background-color: rgba(39, 39, 42, 0.75); }
+.hover\:bg-slate-50:hover { background-color: rgba(63, 63, 70, 0.4); }
+.hover\:bg-slate-100:hover { background-color: rgba(63, 63, 70, 0.55); }
+.text-slate-900 { color: #fafafa; }
+.text-slate-800, .text-slate-700 { color: #e4e4e7; }
+.text-slate-600, .text-slate-500 { color: #a1a1aa; }
+.text-slate-400, .text-slate-300 { color: #71717a; }
+.border-slate-100 { border-color: rgba(63, 63, 70, 0.35); }
+.border-slate-200 { border-color: rgba(63, 63, 70, 0.4); }
+.border-slate-300 { border-color: rgba(63, 63, 70, 0.6); }
+
+/* Statuspillen → spec-kleuren op 10–12% */
+.bg-blue-50, .bg-sky-50 { background-color: rgba(59, 130, 246, 0.12); }
+.bg-emerald-50, .bg-emerald-100 { background-color: rgba(16, 185, 129, 0.12); }
+.bg-amber-50, .bg-amber-100 { background-color: rgba(249, 115, 22, 0.12); }
+.bg-red-50, .bg-red-100 { background-color: rgba(239, 68, 68, 0.12); }
+.bg-violet-50 { background-color: rgba(139, 92, 246, 0.14); }
+.bg-slate-100\/50 { background-color: rgba(39, 39, 42, 0.6); }
+.text-blue-600, .text-blue-700 { color: #3b82f6; }
+.text-emerald-600, .text-emerald-700 { color: #10b981; }
+.text-amber-600, .text-amber-700 { color: #f97316; }
+.text-red-600, .text-red-700 { color: #ef4444; }
+.text-violet-600 { color: #a78bfa; }
+
+/* ── Gradient-stops: lichte verlopen → donkere tinten (v4 --tw-gradient-*) ── */
+.from-white { --tw-gradient-from: rgba(39, 39, 42, 0.55); --tw-gradient-to: rgba(24, 24, 27, 0); }
+.from-slate-50 { --tw-gradient-from: rgba(39, 39, 42, 0.6); --tw-gradient-to: rgba(24, 24, 27, 0); }
+.from-slate-100 { --tw-gradient-from: rgba(39, 39, 42, 0.75); --tw-gradient-to: rgba(24, 24, 27, 0); }
+.from-blue-50 { --tw-gradient-from: rgba(59, 130, 246, 0.18); --tw-gradient-to: rgba(24, 24, 27, 0); }
+.via-indigo-50\/70, .via-indigo-50\/60 { --tw-gradient-via: rgba(99, 102, 241, 0.14); --tw-gradient-via-to: rgba(24, 24, 27, 0); }
+.to-slate-50 { --tw-gradient-to: rgba(39, 39, 42, 0.5); }
+.to-slate-100 { --tw-gradient-to: rgba(39, 39, 42, 0.7); }
+.to-blue-50\/40 { --tw-gradient-to: rgba(59, 130, 246, 0.08); }
+.to-indigo-100 { --tw-gradient-to: rgba(129, 140, 248, 0.16); }
+.border-blue-100 { border-color: rgba(59, 130, 246, 0.28); }
+
+/* Leaflet-bediening in donker */
+.leaflet-bar a {
+  background: rgba(24, 24, 27, 0.9);
+  border-color: rgba(63, 63, 70, 0.4);
+  color: #e4e4e7;
+}
+.leaflet-bar a:hover {
+  background: rgba(63, 63, 70, 0.6);
+}
+

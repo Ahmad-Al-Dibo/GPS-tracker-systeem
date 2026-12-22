@@ -7,11 +7,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import TrackerDetailPanel from "@/components/trackers/tracker-detail";
 import { ErrorBanner, fieldClass, primaryButtonClass } from "@/components/ui";
+import { Modal } from "@/components/modal";
+import {
+  CategoryBadges,
+  EntityCategoryControls,
+  type EntityCategory,
+} from "@/components/entity-category-controls";
 import { apiRequest, jsonRequest } from "@/lib/http";
+import { copyText as copyTextToClipboard } from "@/lib/clipboard";
 import { formatDateTime } from "@/lib/format";
 
 type TrackerRow = {
   id: string;
+  /** "source" = IngestSource-rij; "device" = los ontdekt GPS-apparaat. */
+  recordType?: "source" | "device";
   name: string;
   displayName: string | null;
   externalId: string | null;
@@ -25,10 +34,34 @@ type TrackerRow = {
   speedKmh: number | null;
   metadata: Record<string, unknown> | null;
   deviceMetadata: Record<string, unknown> | null;
+  vehicleId: string | null;
+  vehicleName: string | null;
   licensePlate: string | null;
   description: string | null;
   iconEmoji: string | null;
-  hardware: { imei: string | null; status: string; brand: string | null; model: string | null } | null;
+  hardware: {
+    id?: string;
+    imei: string | null;
+    status: string;
+    brand: string | null;
+    model: string | null;
+    label?: string | null;
+    lastRecordCount?: number;
+  } | null;
+  categories: EntityCategory[];
+};
+
+/** Werkelijke GPS-serverconfiguratie (uit /api/gps-server-config). */
+type ServerConfig = {
+  domain: string;
+  port: number;
+  protocol: "tcp" | "tls";
+  codec: string;
+  ack: string;
+  tlsConfigured: boolean;
+  appUrl: string;
+  configured: boolean;
+  sms: string | null;
 };
 
 const CONN_TONE: Record<string, string> = {
@@ -47,9 +80,11 @@ const CONN_LABEL: Record<string, string> = {
   revoked: "Ingetrokken",
 };
 
+// Statussen uit de opdracht: Nieuw / niet gekoppeld · Geverifieerd / gekoppeld
+// · Ingetrokken. 'verified' = het apparaat hangt aan een voertuig.
 const VERIF_LABEL: Record<string, string> = {
-  verified: "Geverifieerd",
-  unverified: "Ongeverifieerd",
+  verified: "Geverifieerd / gekoppeld",
+  unverified: "Nieuw / niet gekoppeld",
   revoked: "Ingetrokken",
 };
 
@@ -74,6 +109,8 @@ export default function TrackersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set());
+  const [categoryFilterId, setCategoryFilterId] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
 
   // Zoek/filter (server-side)
@@ -88,6 +125,10 @@ export default function TrackersPage() {
   const [showInstall, setShowInstall] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [appDownloadUrl, setAppDownloadUrl] = useState<string | null>(null);
+
+  // Werkelijke serverconfiguratie voor de FMC920 (geen hardcoded domein/poort).
+  const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
 
   // Handmatig apparaat-formulier (optioneel; auto-registratie is de default)
   const [vehicles, setVehicles] = useState<{ id: string; displayName: string; licensePlate: string | null }[]>([]);
@@ -115,6 +156,7 @@ export default function TrackersPage() {
         if (sourceType !== "all") params.set("sourceType", sourceType);
         if (verification !== "all") params.set("verificationStatus", verification);
         if (connection !== "all") params.set("connection", connection);
+        if (categoryFilterId) params.set("categoryId", categoryFilterId);
         const r = await apiRequest<{
           trackers: TrackerRow[];
           total: number;
@@ -134,7 +176,7 @@ export default function TrackersPage() {
         setLoading(false);
       }
     },
-    [debouncedQuery, sourceType, verification, connection]
+    [debouncedQuery, sourceType, verification, connection, categoryFilterId]
   );
 
   useEffect(() => {
@@ -147,17 +189,29 @@ export default function TrackersPage() {
     return () => clearInterval(t);
   }, [load]);
 
-  // Rol + installatie-URL
+  // Rol + installatie-URL + GPS-serverconfiguratie
   useEffect(() => {
     void (async () => {
-      const [me, settings] = await Promise.all([
+      const [me, settings, gps] = await Promise.all([
         apiRequest<{ role: string }>("/api/me"),
         apiRequest<{ appDownloadUrl: string | null }>("/api/settings"),
+        apiRequest<ServerConfig>("/api/gps-server-config"),
       ]);
       if (me.ok) setIsAdmin(me.data.role === "admin");
       if (settings.ok) setAppDownloadUrl(settings.data.appDownloadUrl);
+      if (gps.ok) setServerConfig(gps.data);
     })();
   }, []);
+
+  async function copyText(value: string, key: string) {
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
+      setCopied(key);
+      setTimeout(() => setCopied((c) => (c === key ? null : c)), 1600);
+    } else {
+      setCopied(null);
+    }
+  }
 
   const loadVehiclesForForm = useCallback(async () => {
     const r = await apiRequest<{ vehicles: { id: string; displayName: string; licensePlate: string | null }[] }>(
@@ -198,7 +252,22 @@ export default function TrackersPage() {
   }
 
   const filtersActive =
-    debouncedQuery !== "" || sourceType !== "all" || verification !== "all" || connection !== "all";
+    debouncedQuery !== "" || sourceType !== "all" || verification !== "all" ||
+    connection !== "all" || categoryFilterId !== "";
+
+  function trackerKey(tracker: TrackerRow) {
+    return `${tracker.recordType ?? "source"}:${tracker.id}`;
+  }
+
+  function toggleTracker(tracker: TrackerRow) {
+    const key = trackerKey(tracker);
+    setSelectedItems((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
 
   const unverifiedCount = useMemo(
     () => trackers.filter((t) => t.verificationStatus === "unverified").length,
@@ -211,10 +280,10 @@ export default function TrackersPage() {
       <div className="mb-5 overflow-hidden rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 px-4 py-5 shadow-lg sm:px-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-xl font-bold text-white drop-shadow-sm sm:text-2xl">Trackers</h1>
+            <h1 className="text-xl font-bold text-white drop-shadow-sm sm:text-2xl">GPS-apparaten</h1>
             <p className="mt-1 text-sm text-blue-100">
-              {total} tracker{total === 1 ? "" : "s"} · hardware én mobiel · nieuwe trackers
-              registreren zichzelf automatisch bij binnenkomende data.
+              {total} apparaat{total === 1 ? "" : "en"} · FMC920 en mobiel · nieuwe apparaten worden
+              automatisch herkend zodra ze via hun IMEI binnenkomen.
             </p>
           </div>
           <div className="flex flex-row flex-wrap items-center gap-2">
@@ -316,18 +385,21 @@ export default function TrackersPage() {
         </div>
       )}
 
-      {/* ── Handmatig apparaat (optioneel) ── */}
+      {/* ── Handmatig apparaat (optioneel) — centrale modal ── */}
       {showForm && (
-        <div className="mb-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg">
+        <Modal
+          open={showForm}
+          onClose={() => setShowForm(false)}
+          title="Handmatig apparaat registreren"
+        >
           <div className="border-b border-slate-100 bg-gradient-to-r from-blue-50 via-indigo-50/70 to-transparent px-5 py-4">
-            <h2 className="text-lg font-semibold text-slate-900">Handmatig apparaat registreren (optioneel)</h2>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="text-xs text-slate-500">
               Normaal gesproken NIET nodig: een nieuwe FMC920 registreert zichzelf bij zijn eerste
               data-zending. Gebruik dit formulier alleen om IMEI-gegevens vóór in te vullen of een
               apparaat meteen aan een bestaand voertuig te koppelen.
             </p>
           </div>
-          <div className="p-5">
+          <div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <label className="block">
                 <span className="mb-1 block text-sm font-medium text-slate-700">IMEI *</span>
@@ -392,7 +464,8 @@ export default function TrackersPage() {
                   ))}
                 </select>
                 <span className="mt-1 block text-xs text-slate-500">
-                  Zonder keuze maakt het apparaat bij eerste data automatisch zijn eigen tracker-record.
+                  Zonder keuze blijft het apparaat ontkoppeld; je koppelt het later vanaf het
+                  apparaatdetail aan een voertuig.
                 </span>
               </label>
             </div>
@@ -408,7 +481,7 @@ export default function TrackersPage() {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* ── Hardware-installatieguide ── */}
@@ -456,22 +529,42 @@ export default function TrackersPage() {
                     </tr>
                   </thead>
                   <tbody className="text-slate-700">
-                    <tr className="border-b border-slate-100"><td className="py-1.5 pr-4">APN</td><td className="py-1.5 pr-4 font-mono">internet.mobiel</td><td className="py-1.5">GPRS → APN (naar je provider)</td></tr>
+                    <tr className="border-b border-slate-100"><td className="py-1.5 pr-4">APN</td><td className="py-1.5 pr-4 font-mono">APN van je SIM-provider</td><td className="py-1.5">GPRS → APN (naar je provider)</td></tr>
                     <tr className="border-b border-slate-100"><td className="py-1.5 pr-4">Authenticatie</td><td className="py-1.5 pr-4">Normal (PAP)</td><td className="py-1.5">GPRS → GPRS Authentication</td></tr>
-                    <tr className="border-b border-slate-100"><td className="py-1.5 pr-4">Server-domein</td><td className="py-1.5 pr-4 font-mono">bore.pub</td><td className="py-1.5">Server → Domain</td></tr>
-                    <tr className="border-b border-slate-100"><td className="py-1.5 pr-4">Server-poort</td><td className="py-1.5 pr-4 font-mono">5556</td><td className="py-1.5">Server → Port</td></tr>
-                    <tr className="border-b border-slate-100"><td className="py-1.5 pr-4">Protocol</td><td className="py-1.5 pr-4">TCP, TLS: None</td><td className="py-1.5">Server → Protocol / TLS</td></tr>
+                    <tr className="border-b border-slate-100"><td className="py-1.5 pr-4">Server-domein</td><td className="py-1.5 pr-4 font-mono">{serverConfig?.configured ? serverConfig.domain : "—"}</td><td className="py-1.5">Server → Domain</td></tr>
+                    <tr className="border-b border-slate-100"><td className="py-1.5 pr-4">Server-poort</td><td className="py-1.5 pr-4 font-mono">{serverConfig?.port ?? "—"}</td><td className="py-1.5">Server → Port</td></tr>
+                    <tr className="border-b border-slate-100"><td className="py-1.5 pr-4">Protocol</td>
+                      <td className="py-1.5 pr-4">
+                        {serverConfig
+                          ? serverConfig.protocol === "tls"
+                            ? `TLS with domain (${serverConfig.domain})`
+                            : "TCP (TLS: None)"
+                          : "—"}
+                      </td>
+                      <td className="py-1.5">Server → Protocol / TLS (2006 = {serverConfig?.protocol === "tls" ? "2" : "0"})</td></tr>
                     <tr className="border-b border-slate-100"><td className="py-1.5 pr-4">Data Protocol</td><td className="py-1.5 pr-4">Codec 8 Extended</td><td className="py-1.5">System → Data Protocol</td></tr>
                     <tr><td className="py-1.5 pr-4">ACK Type</td><td className="py-1.5 pr-4">AVL</td><td className="py-1.5">Records → ACK Type</td></tr>
                   </tbody>
                 </table>
               </div>
-              <p className="mt-2 text-sm text-slate-600">
-                <strong>Geen Configurator?</strong> SMS (twee spaties vooraf, geen &quot;set&quot;):
-              </p>
-              <pre className="mt-1 overflow-x-auto rounded bg-slate-100 p-2 font-mono text-xs text-slate-700">
-{`  setparam 2004:bore.pub;2005:5556;2006:0`}
-              </pre>
+              {serverConfig?.sms && (
+                <>
+                  <p className="mt-2 text-sm text-slate-600">
+                    <strong>Geen Configurator?</strong> SMS (twee spaties vooraf, geen &quot;set&quot;):
+                  </p>
+                  <div className="mt-1 flex items-start gap-2">
+                    <pre className="flex-1 overflow-x-auto rounded bg-slate-100 p-2 font-mono text-xs text-slate-700">
+{serverConfig.sms}
+                    </pre>
+                    <button
+                      onClick={() => void copyText(serverConfig.sms ?? "", "sms")}
+                      className="flex-none rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-500 hover:border-blue-300 hover:text-blue-600"
+                    >
+                      {copied === "sms" ? "Gekopieerd" : "Kopiëren"}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="rounded-lg border border-slate-200 bg-white p-4">
@@ -479,13 +572,14 @@ export default function TrackersPage() {
               <ol className="ml-4 list-decimal space-y-1.5 text-sm text-slate-700">
                 <li>
                   Stuur SMS <code className="rounded bg-slate-100 px-1">  getrecord</code> of wacht op
-                  het volgende verzendmoment — de eerste data zorgt dat de tracker{" "}
-                  <strong>automatisch hier verschijnt</strong> (status: Ongeverifieerd).
+                  het volgende verzendmoment — de eerste data zorgt dat het apparaat{" "}
+                  <strong>automatisch hier verschijnt</strong> met de status{" "}
+                  <strong>Nieuw / niet gekoppeld</strong>.
                 </li>
                 <li>
-                  Controleer of de IMEI op het label overeenkomt met de tracker die is verschenen en
-                  klik dan op <strong>Verifiëren</strong> (alleen admins). Geverifieerde trackers
-                  hebben voorrang; intrekken blokkeert de datastroom direct.
+                  Controleer of de IMEI op het label overeenkomt met het verschenen apparaat, geef het
+                  een eigen naam en koppel het dan aan een voertuig. Pas daarna staat het op{" "}
+                  <strong>Geverifieerd / gekoppeld</strong>; intrekken blokkeert de datastroom direct.
                 </li>
               </ol>
             </div>
@@ -493,9 +587,9 @@ export default function TrackersPage() {
             <div className="rounded-lg border border-slate-200 bg-white p-4">
               <h3 className="mb-2 font-semibold text-slate-900">Statussen</h3>
               <ul className="ml-4 list-disc space-y-1 text-sm text-slate-700">
-                <li><strong>Ongeverifieerd</strong> — automatisch ontdekt; wacht op admin-pairing.</li>
-                <li><strong>Geverifieerd</strong> — identiteit bevestigd; data wordt geaccepteerd.</li>
-                <li><strong>Ingetrokken</strong> — geblokkeerd (hardware én mobiel).</li>
+                <li><strong>Nieuw / niet gekoppeld</strong> — automatisch ontdekt via IMEI; nog geen voertuig.</li>
+                <li><strong>Geverifieerd / gekoppeld</strong> — gekoppeld aan een voertuig; data wordt geaccepteerd.</li>
+                <li><strong>Ingetrokken</strong> — geblokkeerd (hardware én mobiel), geen data meer.</li>
                 <li><strong>Online</strong> (groen) — recent actief; <strong>Verouderd</strong> (oranje) — minder vers; <strong>Offline</strong> (grijs) — lang stil.</li>
               </ul>
             </div>
@@ -503,7 +597,79 @@ export default function TrackersPage() {
         </div>
       )}
 
+      {/* ── GPS-serverconfiguratie (voor de Teltonika Configurator) ── */}
+      {serverConfig && (
+        <div className="mb-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-5 py-3">
+            <div>
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-600">
+                GPS server configuration
+              </h2>
+              <p className="text-xs text-slate-500">
+                Vul deze waarden in de Teltonika Configurator in. Er gaat géén API-sleutel naar het
+                apparaat.
+              </p>
+            </div>
+            {showGuide ? null : (
+              <button
+                onClick={() => setShowGuide(true)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-white"
+              >
+                Volledige installatiehandleiding
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 gap-x-8 gap-y-3 px-5 py-4 sm:grid-cols-2 lg:grid-cols-3">
+            {[
+              ["Domain", serverConfig.configured ? serverConfig.domain : "niet geconfigureerd"],
+              ["Port", String(serverConfig.port)],
+              ["Protocol", serverConfig.protocol === "tls" ? "TLS" : "TCP"],
+              ["Data codec", serverConfig.codec],
+              ["ACK type", serverConfig.ack],
+            ].map(([label, value]) => (
+              <div key={label} className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs uppercase tracking-wide text-slate-400">{label}</p>
+                  <p className="truncate font-mono text-sm text-slate-800">{value}</p>
+                </div>
+                <button
+                  onClick={() => void copyText(value, label)}
+                  disabled={!serverConfig.configured}
+                  className="flex-none rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-500 hover:border-blue-300 hover:text-blue-600 disabled:opacity-40"
+                  aria-label={`${label} kopiëren`}
+                >
+                  {copied === label ? "Gekopieerd" : "Kopiëren"}
+                </button>
+              </div>
+            ))}
+            {!serverConfig.configured && (
+              <p className="sm:col-span-2 lg:col-span-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                Zet <code className="font-mono">GPS_PUBLIC_HOST</code> (en eventueel{" "}
+                <code className="font-mono">GPS_PUBLIC_PORT</code>) in de serveromgeving; daarna
+                verschijnt hier de echte domeinnaam.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* ── Zoeken + filters ── */}
+      <EntityCategoryControls
+        scope="tracker"
+        selectedItems={[...selectedItems].map((key) => {
+          const [recordType, id] = key.split(":");
+          return { id, recordType: recordType as "source" | "device" };
+        })}
+        filterCategoryId={categoryFilterId}
+        onFilterChange={(id) => {
+          setCategoryFilterId(id);
+          setSelectedItems(new Set());
+        }}
+        onItemsChanged={() => void load(0)}
+        onSelectionClear={() => setSelectedItems(new Set())}
+        onError={setError}
+      />
+
       <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         <input
           value={query}
@@ -520,8 +686,8 @@ export default function TrackersPage() {
         </select>
         <select value={verification} onChange={(e) => setVerification(e.target.value)} className={`${fieldClass} sm:w-auto`}>
           <option value="all">Alle verificaties</option>
-          <option value="unverified">Ongeverifieerd</option>
-          <option value="verified">Geverifieerd</option>
+          <option value="unverified">Nieuw / niet gekoppeld</option>
+          <option value="verified">Geverifieerd / gekoppeld</option>
           <option value="revoked">Ingetrokken</option>
         </select>
         <select value={connection} onChange={(e) => setConnection(e.target.value)} className={`${fieldClass} sm:w-auto`}>
@@ -537,6 +703,8 @@ export default function TrackersPage() {
               setSourceType("all");
               setVerification("all");
               setConnection("all");
+              setCategoryFilterId("");
+              setSelectedItems(new Set());
             }}
             className="text-sm text-blue-600 hover:underline"
           >
@@ -550,8 +718,8 @@ export default function TrackersPage() {
 
       {unverifiedCount > 0 && isAdmin && (
         <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
-          {unverifiedCount} nieuwe tracker{unverifiedCount === 1 ? "" : "s"} wacht(en) op verificatie —
-          open de tracker om de identiteit te bevestigen.
+          {unverifiedCount} apparaat{unverifiedCount === 1 ? "" : "en"} nog niet gekoppeld — open het
+          apparaat om een eigen naam te geven en het aan een voertuig te koppelen.
         </p>
       )}
 
@@ -590,10 +758,19 @@ export default function TrackersPage() {
         )}
 
         {trackers.map((t, i) => (
-          <button
-            key={t.id}
+          <div
+            key={trackerKey(t)}
             onClick={() => setSelectedId(t.id)}
-            className={`group rise rise-${(i % 6) + 1} block w-full overflow-hidden rounded-2xl border border-slate-200 bg-white text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-blue-200`}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return;
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                setSelectedId(t.id);
+              }
+            }}
+            role="button"
+            tabIndex={0}
+            className={`group rise rise-${(i % 6) + 1} block w-full cursor-pointer overflow-hidden rounded-2xl border border-slate-200 bg-white text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-blue-200`}
           >
             <div
               className="h-1"
@@ -607,6 +784,14 @@ export default function TrackersPage() {
               }}
             />
             <div className="flex flex-wrap items-start gap-3 p-4">
+              <input
+                type="checkbox"
+                checked={selectedItems.has(trackerKey(t))}
+                onChange={() => toggleTracker(t)}
+                onClick={(event) => event.stopPropagation()}
+                aria-label={`${t.displayName ?? t.name} selecteren`}
+                className="mt-3 h-4 w-4 flex-none accent-blue-600"
+              />
               <span className="flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-gradient-to-br from-blue-50 to-indigo-100 text-xl">
                 {t.sourceType === "hardware" ? "📡" : t.iconEmoji ?? "📱"}
               </span>
@@ -637,11 +822,21 @@ export default function TrackersPage() {
                   <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
                     {CONN_LABEL[t.connectionState] ?? t.connectionState}
                   </span>
+                  <CategoryBadges categories={t.categories} />
                 </div>
                 <div className="mt-1 space-y-0.5 text-sm text-slate-600">
                   <p className="truncate font-mono text-xs text-slate-400">
                     {t.externalId ?? "—"}
+                    {t.hardware
+                      ? ` · ${[t.hardware.brand, t.hardware.model].filter(Boolean).join(" ") || "onbekend model"}`
+                      : ""}
                     {t.licensePlate ? ` · ${t.licensePlate}` : ""}
+                  </p>
+                  <p className="truncate">
+                    Voertuig:{" "}
+                    <span className={t.vehicleName ? "font-medium text-slate-700" : "text-slate-400"}>
+                      {t.vehicleName ?? "niet gekoppeld"}
+                    </span>
                   </p>
                   <p>
                     Laatst gezien: <span title={formatDateTime(t.lastSeen)}>{timeAgo(t.lastSeen)}</span>
@@ -654,6 +849,9 @@ export default function TrackersPage() {
                         {t.speedKmh != null ? ` · ${t.speedKmh} km/u` : ""}
                       </>
                     )}
+                    {t.latitude == null && (
+                      <span className="text-slate-400"> · geen GPS-fix</span>
+                    )}
                   </p>
                 </div>
               </div>
@@ -661,7 +859,7 @@ export default function TrackersPage() {
                 Details →
               </span>
             </div>
-          </button>
+          </div>
         ))}
 
         {hasMore && (

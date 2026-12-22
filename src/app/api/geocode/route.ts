@@ -2,10 +2,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-helpers";
 import { geocode } from "@/lib/geocode";
+import { createRateLimiter } from "@/lib/rate-limit";
+
+// Per-gebruikerslimiet: de geocode-providers zijn externe diensten met
+// kosten/rate-limits — onbeperkt doorzoeken vanaf één sessie is misbruikbaar
+// (CODE-REVIEW #4).
+const geocodeLimiter = createRateLimiter(15 * 60_000);
+const MAX_GEOCODE_PER_WINDOW = 60;
 
 export async function GET(req: NextRequest) {
-  const { res } = await requireAuth();
+  const { auth, res } = await requireAuth();
   if (res) return res;
+
+  const limiterKey = `geocode:${auth!.user.id}`;
+  if (geocodeLimiter.isLimited(limiterKey, MAX_GEOCODE_PER_WINDOW)) {
+    return NextResponse.json(
+      { error: "Te veel zoekopdrachten; probeer het over enkele minuten opnieuw" },
+      { status: 429 }
+    );
+  }
+  geocodeLimiter.record(limiterKey);
 
   const q = new URL(req.url).searchParams.get("q") ?? "";
   if (q.trim().length < 3) {

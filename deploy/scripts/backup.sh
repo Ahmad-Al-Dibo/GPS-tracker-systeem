@@ -19,9 +19,22 @@ if [ -f /etc/gps-tracking/gps-web.env ]; then
 fi
 : "${DATABASE_URL:?DATABASE_URL niet ingesteld}"
 
+# Prisma-URLs bevatten ?schema=public — pg_dump accepteert dat niet; strip de query-string.
+DB_URL_CLEAN="${DATABASE_URL%%\?*}"
+
 echo "[backup] dumpen naar $FILE"
-pg_dump "$DATABASE_URL" --format=custom --no-owner | gzip > "$FILE"
+pg_dump "$DB_URL_CLEAN" --format=custom --no-owner | gzip > "$FILE"
 chmod 600 "$FILE"
+
+# Uploads (foto's/documenten) meenemen als de map bestaat.
+UPLOADS_DIR="${UPLOAD_DIR:-/var/lib/gps-tracking/uploads}"
+if [ -d "$UPLOADS_DIR" ]; then
+  UPLOADS_FILE="$DEST/uploads-$STAMP.tar.gz"
+  tar -czf "$UPLOADS_FILE" -C "$(dirname "$UPLOADS_DIR")" "$(basename "$UPLOADS_DIR")"
+  chmod 600 "$UPLOADS_FILE"
+  echo "[backup] uploads: $UPLOADS_FILE"
+  find "$DEST" -name 'uploads-*.tar.gz' -mtime "+$KEEP_DAYS" -delete
+fi
 
 echo "[backup] opruimen van dumps ouder dan $KEEP_DAYS dagen"
 find "$DEST" -name 'gps_tracking-*.sql.gz' -mtime "+$KEEP_DAYS" -delete

@@ -1,32 +1,19 @@
 // Voertuig API: GET (detail), PATCH (bewerken), DELETE (soft delete) + ?permanent=true
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { requireAuth, requireAdmin } from "@/lib/api-helpers";
+import { requireAuth, requireAdmin, requireUuid } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
-import { deviceConnectionState, sourceTrackingState, liveSpeedKmh, lastKnownSpeedKmh } from "@/lib/tracking-state";
+import { deviceConnectionState, sourceTrackingState, liveSpeedKmh, lastKnownSpeedKmh, connectionStateLabel } from "@/lib/tracking-state";
+import { operationalStatusLabel } from "@/lib/vehicle-status";
+import { vehicleBaseSchema } from "@/lib/validation";
+import { softDeleteEntity } from "@/lib/soft-delete";
 import { z } from "zod";
 
-const vehicleUpdateSchema = z.object({
-  name: z.string().trim().min(1).max(80).optional(),
-  displayName: z.string().trim().max(80).nullable().optional(),
-  licensePlate: z.string().trim().max(20).nullable().optional(),
-  brand: z.string().trim().max(60).nullable().optional(),
-  vehicleType: z.string().trim().max(60).nullable().optional(),
-  color: z.string().trim().max(40).nullable().optional(),
-  yearOfBuild: z.number().int().min(1900).max(2100).nullable().optional(),
-  chassisNumber: z.string().trim().max(50).nullable().optional(),
-  startingKm: z.number().min(0).nullable().optional(),
-  vehicleGroup: z.string().trim().max(60).nullable().optional(),
-  description: z.string().trim().max(500).nullable().optional(),
-  notes: z.string().trim().max(2000).nullable().optional(),
-  iconEmoji: z.string().trim().min(1).max(8).optional(),
-  isActive: z.boolean().optional(),
-  trackerSerial: z.string().trim().max(80).nullable().optional(),
-  trackerBrand: z.string().trim().max(60).nullable().optional(),
-  trackerType: z.string().trim().max(60).nullable().optional(),
-  simCardNumber: z.string().trim().max(30).nullable().optional(),
-  trackerSource: z.enum(["physical", "app"]).optional(),
-});
+// D11: PATCH-variant = base.partial() — dezelfde velddefinitie als POST;
+// `isActive` bestaat alleen bij bewerken (aan/uit), vandaar de extend.
+const vehicleUpdateSchema = vehicleBaseSchema
+  .partial()
+  .extend({ isActive: z.boolean().optional() });
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -35,6 +22,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
   if (res) return res;
 
   const { id } = await params;
+  // Niet-UUID (bv. kenteken in de URL) → nette 404 i.p.v. Prisma-500.
+  const badId = requireUuid(id);
+  if (badId) return badId;
   const vehicle = await prisma.ingestSource.findUnique({
     where: { id },
     include: {
@@ -69,6 +59,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   return NextResponse.json({
     ...vehicle,
+    // Terugval op de interne naam: zonder weergave-naam krijg je anders een
+    // lege detailkop (het formulier stuurt "" i.p.v. null bij leeg veld).
+    displayName: vehicle.displayName || vehicle.name,
+    // Operationele status (feature 4.1) — label voor directe weergave.
+    operationalStatusLabel: operationalStatusLabel(vehicle.operationalStatus),
     // SPEED-CONTRACT: speedKmh = alleen live snelheid (centrale tracking-state);
     // lastSpeedKmh = laatst bekende waarde, expliciet als historisch.
     speedKmh: liveSpeedKmh(sourceTrackingState(vehicle), vehicle.speedMps),
@@ -88,7 +83,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
         model: d.model,
         status: d.status,
         trackingState,
-        connectionState: trackingState === "unknown" ? "never_connected" : trackingState,
+        connectionState: connectionStateLabel(trackingState),
         lastSeenAt: d.lastSeenAt?.toISOString() ?? null,
         lastFixAt: d.lastFixAt?.toISOString() ?? null,
       };
@@ -121,6 +116,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (res) return res;
 
   const { id } = await params;
+  const badId = requireUuid(id);
+  if (badId) return badId;
   const existing = await prisma.ingestSource.findUnique({ where: { id } });
   if (!existing || existing.deletedAt) {
     return NextResponse.json({ error: "Niet gevonden" }, { status: 404 });
@@ -151,11 +148,19 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   const updated = await prisma.ingestSource.update({
     where: { id },
-    data: parsed.data,
+    // Lege string → null (zelfde normalisatie als POST): "" zou de
+    // terugval `displayName || name` in de weergaven blokkeren.
+    data: {
+      ...parsed.data,
+      ...(parsed.data.displayName !== undefined
+        ? { displayName: parsed.data.displayName || null }
+        : {}),
+    },
   });
 
   return NextResponse.json({
     ...updated,
+    displayName: updated.displayName || updated.name,
     createdAt: updated.createdAt.toISOString(),
     updatedAt: updated.updatedAt.toISOString(),
   });
@@ -174,6 +179,8 @@ export async function DELETE(req: NextRequest, { params }: Params) {
   const confirm = url.searchParams.get("confirm") === "true";
 
   const { id } = await params;
+  const badId = requireUuid(id);
+  if (badId) return badId;
   const existing = await prisma.ingestSource.findUnique({
     where: { id },
     include: {
@@ -228,23 +235,32 @@ export async function DELETE(req: NextRequest, { params }: Params) {
   const { auth, res } = await requireAuth();
   if (res) return res;
 
-  if (existing.deletedAt) {
-    return NextResponse.json({ error: "Staat al in de prullenbak" }, { status: 409 });
+  // Eigenaarscontrole (IDOR-fix): dezelfde guard als GET/PATCH — een
+  // niet-admin mag alleen eigen voertuigen verwijderen; bulk-delete hanteert
+  // dezelfde regel (ownerFilter), enkelvoudig moest dit nog doen.
+  if (auth.user.role !== "admin" && existing.ownerUserId !== auth.user.id) {
+    return NextResponse.json({ error: "Geen toegang tot dit voertuig" }, { status: 403 });
   }
 
   // Enkel zichtbaarheid verbergen: isActive (tracker-actief) en toegangsrechten
   // blijven ongewijzigd; herstel zet dus niets automatisch terug/actief.
-  await prisma.ingestSource.update({
-    where: { id },
-    data: { deletedAt: new Date(), deletedBy: auth.user.id },
+  // D5: gedeelde semantiek (409 + audit + response) in lib/soft-delete.
+  return softDeleteEntity({
+    existing,
+    apply: () =>
+      prisma.ingestSource.update({
+        where: { id },
+        data: { deletedAt: new Date(), deletedBy: auth.user.id },
+      }),
+    actorId: auth.user.id,
+    auditAction: "vehicle.delete",
+    targetType: "vehicle",
+    targetId: id,
+    auditDetail: {
+      name: existing.name,
+      gpsPoints: existing._count.points,
+      events: existing._count.events,
+      links: existing._count.persons,
+    },
   });
-
-  await logAudit(auth.user.id, "vehicle.delete", "vehicle", id, {
-    name: existing.name,
-    gpsPoints: existing._count.points,
-    events: existing._count.events,
-    links: existing._count.persons,
-  });
-
-  return NextResponse.json({ ok: true, softDeleted: true });
 }

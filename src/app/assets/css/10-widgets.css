@@ -1,0 +1,49 @@
+/* Widgets: stat cards, table hover, map zoom, focus, legacy scrollbar - cut from globals.css (lines 591-637); changing content breaks the cascade. */
+/* Stat-kaarten: subtiele diepte + hover */
+.stat-card {
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+.stat-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+
+/* Tabel-rijen: hover + overgang */
+.app-content tbody tr {
+  transition: background-color 120ms ease;
+}
+.app-content tbody tr:hover {
+  background-color: rgba(35, 119, 245, 0.04);
+}
+
+/* Kaart-overlay knoppen: betere zichtbaarheid */
+.tracking-map .leaflet-control-zoom a {
+  border-radius: 6px !important;
+  margin: 2px !important;
+  border-color: #dce5f3 !important;
+  color: #17243d !important;
+}
+
+/* Focus visible voor toetsenbord */
+*:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+

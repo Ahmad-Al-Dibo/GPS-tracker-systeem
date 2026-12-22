@@ -29,7 +29,7 @@ async function main() {
 
   // Login
   console.log("Inloggen...");
-  await desktop.goto(`${BASE}/login`, { waitUntil: "networkidle", timeout: 30000 });
+  await desktop.goto(`${BASE}/login`, { waitUntil: "load", timeout: 30000 });
   await desktop.fill('input[name="identifier"], input[autocomplete="username"]', "admin");
   await desktop.fill('input[type="password"]', "Admin123!");
   await desktop.click('button[type="submit"]');
@@ -42,13 +42,13 @@ async function main() {
 
   for (const p of PAGES) {
     console.log(`Screenshot: ${p.name} (desktop)`);
-    await desktop.goto(`${BASE}${p.path}`, { waitUntil: "networkidle", timeout: 30000 });
+    await desktop.goto(`${BASE}${p.path}`, { waitUntil: "load", timeout: 30000 });
     await desktop.waitForTimeout(2000); // wachten op data-laden
     await desktop.screenshot({ path: `${OUT}/${p.name}-desktop.png`, fullPage: true });
 
     if (p.auth) {
       console.log(`Screenshot: ${p.name} (mobile)`);
-      await mobile.goto(`${BASE}${p.path}`, { waitUntil: "networkidle", timeout: 30000 });
+      await mobile.goto(`${BASE}${p.path}`, { waitUntil: "load", timeout: 30000 });
       await mobile.waitForTimeout(2000);
       await mobile.screenshot({ path: `${OUT}/${p.name}-mobile.png`, fullPage: true });
     }

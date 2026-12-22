@@ -1,6 +1,6 @@
 # Plan 05 — Bronkeuze: App of Apparaat per voertuig
 
-**Status:** actief
+**Status:** gepland — nog niet gestart (zie STATUS.md regel "Plan 05", herscopen vóór bouw)
 **Prioriteit:** HOOG — gebruiker moet zelf kiezen tussen app-GPS en hardware-GPS
 **Datum:** 2026-11-05
 

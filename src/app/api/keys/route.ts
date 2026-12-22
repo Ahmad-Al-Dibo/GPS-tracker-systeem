@@ -17,6 +17,7 @@ export async function GET() {
       id: true,
       keyPrefix: true,
       label: true,
+      scopes: true,
       isActive: true,
       createdAt: true,
       lastUsedAt: true,
@@ -53,8 +54,9 @@ export async function POST(req: NextRequest) {
       keyHash: hash,
       keyPrefix: prefix,
       label: parsed.data.label,
+      scopes: parsed.data.scopes,
     },
-    select: { id: true, keyPrefix: true, label: true, createdAt: true },
+    select: { id: true, keyPrefix: true, label: true, scopes: true, createdAt: true },
   });
 
   // Raw key alleen nu tonen — daarna nooit meer
@@ -63,6 +65,7 @@ export async function POST(req: NextRequest) {
       id: key.id,
       label: key.label,
       keyPrefix: key.keyPrefix,
+      scopes: key.scopes,
       createdAt: key.createdAt.toISOString(),
       apiKey: raw,
       warning: "Kopieer deze key nu — daarna is hij niet meer te zien.",

@@ -5,6 +5,23 @@ import { prisma } from "@/lib/db";
 
 export const API_KEY_PREFIX = "gpta_";
 
+// ── Publieke API v1 (feature 4.9) ──
+/** Alle scopes die een key kan hebben. */
+export const V1_SCOPES = ["vehicles:read", "events:read"] as const;
+export type V1Scope = (typeof V1_SCOPES)[number];
+
+export function isV1Scope(v: unknown): v is V1Scope {
+  return typeof v === "string" && (V1_SCOPES as readonly string[]).includes(v);
+}
+
+/** Heeft de key deze scope? (leeg scopes-array = geen v1-toegang) */
+export function hasScope(
+  key: { scopes?: string[] } | null | undefined,
+  scope: V1Scope
+): boolean {
+  return !!key?.scopes?.includes(scope);
+}
+
 /** Genereert een nieuwe raw API-key (alleen 1× zichtbaar voor de gebruiker). */
 export function generateApiKey(): { raw: string; hash: string; prefix: string } {
   const raw = API_KEY_PREFIX + randomBytes(24).toString("hex");

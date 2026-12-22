@@ -3,9 +3,8 @@
 // DB; de client importeert goedgekeurde rijen via /api/locations/batch.
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-helpers";
-import { parseImportContent, dedupeKey } from "@/lib/locations/import";
+import { parseImportContent, loadExistingLocationKeys, isDuplicateKey } from "@/lib/locations/import";
 import { geocode } from "@/lib/geocode";
-import { prisma } from "@/lib/db";
 import { z } from "zod";
 
 const importSchema = z.object({
@@ -18,6 +17,12 @@ const importSchema = z.object({
 });
 
 const GEOCODE_DELAY_MS = 1_100; // netjes voor publieke providers (~1 req/s)
+// Totaalbudget per verzoek: de productie-proxy (nginx) hakt af op
+// `proxy_read_timeout 60s` → 504 terwijl de server de aanroep nog uitvoert
+// (50 × [geocode tot 8s + 1,1s] ≈ 455s was mogelijk). 45s laat ruimte voor
+// parse/dedupe én de max. 8s geocode-timeout; resterende rijen worden als
+// "ok" (coords nog nodig) teruggegeven voor een tweede ronde.
+const REQUEST_BUDGET_MS = 45_000;
 
 type RowResult = {
   line: number;
@@ -39,7 +44,7 @@ function sleep(ms: number) {
 }
 
 export async function POST(req: NextRequest) {
-  const { res } = await requireAuth();
+  const { auth, res } = await requireAuth();
   if (res) return res;
 
   const body = await req.json().catch(() => null);
@@ -54,12 +59,12 @@ export async function POST(req: NextRequest) {
 
   const parsedFile = parseImportContent(content, format);
 
-  // Dedupe tegen DB (niet-verwijderde locaties)
-  const existing = await prisma.managedLocation.findMany({
-    where: { deletedAt: null },
-    select: { name: true, address: true },
-  });
-  const existingKeys = new Set(existing.map(dedupeKey));
+  // Dedupe tegen DB — tenancy (B10): niet-admins dedupen alleen tegen eigen
+  // rijen; andermans locaties mogen een import niet blokkeren (ze zijn ook
+  // niet zichtbaar in de lijst). Gedeelde helper (D9).
+  const existingKeys = await loadExistingLocationKeys(
+    auth.user.role === "admin" ? null : auth.user.id
+  );
 
   const seen = new Set<string>();
   const rows: RowResult[] = [];
@@ -67,17 +72,17 @@ export async function POST(req: NextRequest) {
   let geocoded = 0;
   let unresolved = 0;
   let duplicates = 0;
+  const deadline = Date.now() + REQUEST_BUDGET_MS;
+  let timeBudgetHit = false;
 
   for (const r of parsedFile.rows) {
-    const key = dedupeKey(r);
-    if (existingKeys.has(key) || seen.has(key)) {
+    if (isDuplicateKey(existingKeys, seen, r)) {
       duplicates++;
       rows.push({ ...r, status: "duplicate" });
       continue;
     }
-    seen.add(key);
 
-    if (geocodeBudget > 0) {
+    if (geocodeBudget > 0 && Date.now() < deadline) {
       geocodeBudget--;
       try {
         const { results } = await geocode(r.address);
@@ -110,9 +115,15 @@ export async function POST(req: NextRequest) {
         unresolved++;
         rows.push({ ...r, status: "unresolved" });
       }
-      // Rate-limit pauze tussen geocode-aanroepen (behalve na de laatste)
-      if (geocodeBudget > 0) await sleep(GEOCODE_DELAY_MS);
+      // Rate-limit pauze tussen geocode-aanroepen (behalve na de laatste);
+      // niet slapen als dat het tijdsbudget zou overschrijden.
+      if (geocodeBudget > 0 && Date.now() + GEOCODE_DELAY_MS < deadline) {
+        await sleep(GEOCODE_DELAY_MS);
+      }
     } else {
+      // Geen geocode-budget óf tijdsbudget op → rij bewaren als "coords nodig"
+      // zodat een tweede ronde de rest kan geocoden (B7-fix: geen 504).
+      if (geocodeBudget > 0) timeBudgetHit = true;
       rows.push({ ...r, status: "ok" }); // adres aanwezig; coords nog nodig
     }
   }
@@ -130,8 +141,9 @@ export async function POST(req: NextRequest) {
     },
     errors: parsedFile.errors,
     rows,
-    note:
-      geocodeRows && geocodeBudget === 0 && rows.some((r) => r.status === "ok")
+    note: timeBudgetHit
+      ? "Geocode-tijdsbudget bereikt — bied het bestand opnieuw aan om de resterende adressen te geocoden."
+      : geocodeRows && geocodeBudget === 0 && rows.some((r) => r.status === "ok")
         ? "Geocode-budget bereikt — deel 2 van het bestand kan opnieuw worden aangeboden."
         : undefined,
   });

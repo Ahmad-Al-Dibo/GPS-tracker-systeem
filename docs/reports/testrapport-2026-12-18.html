@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testrapport GPS Manager — 18 december 2026</title>
+<style>
+  :root{
+    --ok:#16a34a; --ok-bg:#dcfce7; --fail:#dc2626; --fail-bg:#fee2e2;
+    --info:#2563eb; --info-bg:#dbeafe; --wait:#d97706; --wait-bg:#fef3c7;
+    --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --card:#ffffff; --bg:#f1f5f9;
+  }
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:var(--bg);color:var(--ink);line-height:1.55}
+  header{background:linear-gradient(135deg,#0f172a,#1e293b);color:#fff;padding:28px 20px 22px}
+  header h1{margin:0 0 4px;font-size:1.5rem}
+  header .sub{color:#cbd5e1;font-size:.92rem}
+  .wrap{max-width:1000px;margin:0 auto;padding:18px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:-34px 0 18px;position:relative}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;box-shadow:0 1px 3px rgba(15,23,42,.08)}
+  .card .num{font-size:1.7rem;font-weight:700}
+  .card .lbl{color:var(--muted);font-size:.82rem}
+  .card.ok .num{color:var(--ok)} .card.info .num{color:var(--info)} .card.wait .num{color:var(--wait)}
+  .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+  .toolbar button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 14px;font-size:.88rem;cursor:pointer}
+  .toolbar button.active{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .toolbar input{flex:1;min-width:200px;border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:.88rem}
+  details{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:12px;overflow:hidden}
+  summary{cursor:pointer;padding:13px 16px;font-weight:600;display:flex;justify-content:space-between;align-items:center;gap:10px;list-style:none}
+  summary::-webkit-details-marker{display:none}
+  summary .badge{font-size:.78rem;font-weight:600;border-radius:999px;padding:3px 10px;white-space:nowrap}
+  .b-ok{background:var(--ok-bg);color:var(--ok)} .b-info{background:var(--info-bg);color:var(--info)}
+  .b-wait{background:var(--wait-bg);color:var(--wait)} .b-fail{background:var(--fail-bg);color:var(--fail)}
+  .body{padding:0 16px 14px;border-top:1px solid var(--line)}
+  .note{background:#f8fafc;border-left:3px solid var(--info);padding:8px 12px;margin:8px 0;font-size:.9rem;border-radius:0 8px 8px 0}
+  ul.checks{list-style:none;margin:8px 0 0;padding:0}
+  ul.checks li{display:flex;gap:10px;padding:7px 4px;border-bottom:1px dashed var(--line);font-size:.9rem;align-items:flex-start}
+  ul.checks li:last-child{border-bottom:none}
+  .dot{flex:0 0 auto;width:10px;height:10px;border-radius:50%;margin-top:6px}
+  .dot.ok{background:var(--ok)} .dot.info{background:var(--info)} .dot.fail{background:var(--fail)}
+  .what{color:var(--muted);font-size:.82rem;display:block}
+  .tag{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.78rem;background:#eef2ff;color:#4338ca;border-radius:5px;padding:1px 6px;margin-left:6px}
+  footer{color:var(--muted);font-size:.82rem;text-align:center;padding:20px}
+  .hidden{display:none!important}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.8rem;color:var(--muted);margin-bottom:12px}
+  .legend span{display:flex;align-items:center;gap:6px}
+  .legend i{width:10px;height:10px;border-radius:50%;display:inline-block}
+</style>
+</head>
+<body>
+<header>
+  <h1>🧪 Testrapport — GPS Manager</h1>
+  <div class="sub">Volledige systeemcheck · 18 december 2026 · omgeving: Windows-lokaal, Next.js 16, PostgreSQL, Node 22</div>
+</header>
+
+<div class="wrap">
+  <div class="cards">
+    <div class="card ok"><div class="num">30/30</div><div class="lbl">Testscripts geslaagd</div></div>
+    <div class="card ok"><div class="num">540+</div><div class="lbl">Individuele controles</div></div>
+    <div class="card ok"><div class="num">0</div><div class="lbl">Fouten (lint · typecheck · build)</div></div>
+    <div class="card info"><div class="num">420/420</div><div class="lbl">Records onder load (70 trackers)</div></div>
+    <div class="card wait"><div class="num">2</div><div class="lbl">Nog te testen met echte hardware</div></div>
+  </div>
+
+  <div class="note"><b>Update 21 december 2026:</b> taak 21 afgerond — alle 14 features uit het logica-rapport §4 zijn nu opgeleverd (als laatste: <b>4.13 Kenteken/RDW-gegevens ophalen</b> en <b>4.14 dagelijkse APK-check op een instelbaar uur</b>). Er zijn inmiddels <b>43 testscripts</b>; de volledige regressieserie van 24 backend-scripts is <b>24/24 groen</b>. Dit rapport toont de meting van 18 december; de actuele stand staat in <code>docs/STATUS.md</code>.</div>
+
+  <div class="toolbar">
+    <button class="active" data-filter="all">Alle</button>
+    <button data-filter="ok">✅ Geslaagd</button>
+    <button data-filter="wait">⏳ Nog te doen</button>
+    <input id="q" type="search" placeholder="Zoek een test of onderwerp…">
+  </div>
+
+  <div class="legend">
+    <span><i style="background:var(--ok)"></i> geslaagd</span>
+    <span><i style="background:var(--info)"></i> info / toelichting</span>
+    <span><i style="background:var(--wait)"></i> nog te testen</span>
+    <span>Klik op een titel om details in- of uit te klappen</span>
+  </div>
+
+  <!-- ═══════════ 1. SYSTEEM & DATABASE ═══════════ -->
+  <details open data-status="ok" data-tags="database verbinding postgres db">
+    <summary>1 · Systeem &amp; database <span class="badge b-ok">alles groen</span></summary>
+    <div class="body">
+      <div class="note"><b>In gewone taal:</b> controleren of de app nog kan praten met de database, of alle tabellen bereikbaar zijn, en of de bouw van de app geen fouten bevat.</div>
+      <ul class="checks">
+        <li><span class="dot ok"></span><div>Database bereikbaar (SELECT 1) en tabellen leesbaar — <span class="tag">test:flows §1</span><span class="what">Popt de verbinding met PostgreSQL nog? Zijn gebruikers en voertuigen zichtbaar?</span></div></li>
+        <li><span class="dot ok"></span><div>ESLint: 0 fouten <span class="tag">npm run lint</span><span class="what">Controleert de code op programmeerfouten en rotzooi.</span></div></li>
+        <li><span class="dot ok"></span><div>TypeScript: 0 fouten <span class="tag">npm run typecheck</span><span class="what">Controleert of alle datatypes in de code kloppen.</span></div></li>
+        <li><span class="dot ok"></span><div>Productiebuild geslaagd <span class="tag">npm run build</span><span class="what">Kan de app voor productie gebouwd worden?</span></div></li>
+      </ul>
+    </div>
+  </details>
+
+  <!-- ═══════════ 2. INLOGGEN & UITLOGGEN ═══════════ -->
+  <details open data-status="ok" data-tags="auth login logout sessie 2fa twofactor beveiliging">
+    <summary>2 · Inloggen, uitloggen &amp; sessies <span class="badge b-ok">alles groen</span></summary>
+    <div class="body">
+      <div class="note"><b>In gewone taal:</b> klopt het dat alleen ingelogde gebruikers bij de data kunnen, dat een sessie na uitloggen echt over is, en dat tweede-factor-authenticatie werkt?</div>
+      <ul class="checks">
+        <li><span class="dot ok"></span><div>Admin inloggen + /api/me geeft de juiste gebruiker <span class="tag">test:flows §2</span><span class="what">Werkt inloggen en krijgt de app de juiste gebruikersgegevens?</span></div></li>
+        <li><span class="dot ok"></span><div>Uitloggen → sessie ongeldig (401) <span class="tag">test:flows §9</span><span class="what">Na uitloggen kan niemand met de oude cookie verder.</span></div></li>
+        <li><span class="dot ok"></span><div>Volledige API-flow: login, keys, ingest, logout — 11 checks <span class="tag">test:e2e</span><span class="what">De belangrijkste API-paden achter een sessie, inclusief dat afluisteren zonder sessie wordt geweigerd.</span></div></li>
+        <li><span class="dot ok"></span><div>Sessiebeheer: max 5 sessies, sliding expiration, cookie-verlenging — 11 checks <span class="tag">test:session</span><span class="what">Sessies verlopen na 7 dagen, actieve gebruikers blijven ingelogd, oude sessies worden opgeruimd.</span></div></li>
+        <li><span class="dot ok"></span><div>Twee-factor (TOTP + backup-codes + brute-force-blokkade) — alle checks <span class="tag">test:2fa</span><span class="what">QR-setup, login met code, backup-codes werken één keer, en te veel pogingen worden geblokkeerd.</span></div></li>
+        <li><span class="dot ok"></span><div>Cross-user autorisatie: 37 checks (IDOR, rollen, koppelingen) <span class="tag">test:authz</span><span class="what">Kan gebruiker B bij de voertuigen, apparaten, routes en locaties van gebruiker A? Nergens — inclusief de recent gerepareerde lekken.</span></div></li>
+      </ul>
+    </div>
+  </details>
+
+  <!-- ═══════════ 3. VOERTUIGEN & KENTEKEN ═══════════ -->
+  <details open data-status="ok" data-tags="voertuig auto kenteken rdw plaat auto toevoegen bewerken">
+    <summary>3 · Voertuigen &amp; kenteken <span class="badge b-ok">groen · 1 open punt</span></summary>
+    <div class="body">
+      <div class="note"><b>In gewone taal:</b> kun je een auto toevoegen met een kenteken, opvragen en bewerken? En het antwoord op je vraag over gegevens ophalen bij het kenteken: <b>dat kan nog niet</b> — dat is feature 4.13 (gepland). Wat wél werkt: het kenteken opslaan en terugvinden.</div>
+      <ul class="checks">
+        <li><span class="dot ok"></span><div>Voertuig toevoegen mét kenteken, ophalen toont kenteken, bewerken <span class="tag">test:flows §3</span><span class="what">Aanmaken, terugvinden (NL-XXXXXX) en wijzigen van een auto.</span></div></li>
+        <li><span class="dot ok"></span><div>Niet-UUID in de voertuig-URL → nette 404 (was: lege 500) <span class="tag">test:flows §4</span><span class="what">Een kenteken of woord in de URL geeft nu een nette "niet gevonden" in plaats van een serverfout — vandaag gevonden en gefikst.</span></div></li>
+        <li><span class="dot info"></span><div>Kenteken → RDW-gegevens ophalen: <b>nog niet gebouwd</b> <span class="tag">feature 4.13</span><span class="what">"Gegevens ophalen bij kenteken"-knop met de publieke RDW-API (merk, type, APK-datum). Staat als feature 4.13 in de planning.</span></div></li>
+        <li><span class="dot ok"></span><div>Prullenbak: soft delete, definitief verwijderen met bevestiging, herstellen — 72 checks <span class="tag">test:trash</span><span class="what">Verwijderen gaat naar de prullenbak, definitief verwijderen vraagt om bevestiging, herstellen zet alles terug.</span></div></li>
+        <li><span class="dot ok"></span><div>Volledige hardware-flow via TCP (gesimuleerde FMC920) <span class="tag">test:teltonika</span><span class="what">Een GPS-tracker-frame via de netwerkingang → apparaat koppelen → positie zichtbaar op de kaart.</span></div></li>
+      </ul>
+    </div>
+  </details>
+
+  <!-- ═══════════ 4. PERSONEN & KOPPELINGEN ═══════════ -->
+  <details open data-status="ok" data-tags="persoon koppelen auto voertuig connect person link">
+    <summary>4 · Personen &amp; koppelingen auto↔persoon <span class="badge b-ok">alles groen</span></summary>
+    <div class="body">
+      <div class="note"><b>In gewone taal:</b> kun je mensen toevoegen en aan een auto koppelen — en werkt dat in beide richtingen (auto toont de persoon, persoon toont de auto)?</div>
+      <ul class="checks">
+        <li><span class="dot ok"></span><div>Persoon toevoegen + ophalen <span class="tag">test:flows §5</span><span class="what">Aanmaken en terugvinden van een persoon.</span></div></li>
+        <li><span class="dot ok"></span><div>Persoon koppelen aan auto → zichtbaar op beide detailpagina's <span class="tag">test:flows §6</span><span class="what">Na koppelen toont de auto-pagina de persoon én de persoon-pagina de auto.</span></div></li>
+        <li><span class="dot ok"></span><div>Dubbele koppeling wordt geweigerd (409) <span class="tag">test:flows §6</span><span class="what">Twee keer dezelfde koppeling maken kan niet — geen dubbele rijen.</span></div></li>
+        <li><span class="dot ok"></span><div>Ontkoppelen en bevestigen dat de link weg is <span class="tag">test:flows §6</span><span class="what">Verwijderen van de koppeling werkt en verdwijnt uit beide weergaven.</span></div></li>
+      </ul>
+    </div>
+  </details>
+
+  <!-- ═══════════ 5. TRACKERS ═══════════ -->
+  <details open data-status="ok" data-tags="tracker app hardware imei enrolment pairing telefoon fmc920">
+    <summary>5 · Trackers — via de app én via hardware <span class="badge b-ok">alles groen · echte FMC920 wacht</span></summary>
+    <div class="body">
+      <div class="note"><b>In gewone taal:</b> het koppelen van een tracker op twee manieren: (1) via de mobiele app met een API-key, en (2) via een hardware-tracker die zijn IMEI stuurt. De <b>echte FMC920 kon niet getest worden</b> (staat in de garage) — de hardware-route is getest met gesimuleerde frames die identiek zijn aan wat het apparaat stuurt.</div>
+      <ul class="checks">
+        <li><span class="dot ok"></span><div>App-flow: API-key → enrolment → trackerKey → GPS-punt → zichtbaar in lijst <span class="tag">test:flows §7</span><span class="what">Zoals de telefoon-app het doet: registreren en een positie sturen.</span></div></li>
+        <li><span class="dot ok"></span><div>Hardware-flow: IMEI sturen → auto-registratie als "pending" apparaat → koppelen aan auto <span class="tag">test:flows §8</span><span class="what">Een onbekende tracker wordt automatisch aangemaakt (nog niet gekoppeld), daarna koppelt de beheerder hem.</span></div></li>
+        <li><span class="dot ok"></span><div>Tracker-scenario's A–F: 35 checks (identiteiten, metadata, rename-bescherming) <span class="tag">test:trackers</span><span class="what">Apparaatnamen, admin-wijzigingen en metadata botsen niet met elkaar.</span></div></li>
+        <li><span class="dot ok"></span><div>Trackers-UI: lijst, zoeken, detail, installatiepaneel <span class="tag">test:trackers-ui</span><span class="what">De trackers-pagina in de browser werkt inclusief zoeken en detailweergave.</span></div></li>
+        <li><span class="dot ok"></span><div>TCP-protocol: 30 checks (handshake, CRC, fragmentatie, foutpaden) <span class="tag">test:tcp-protocol</span><span class="what">De netwerkingang begrijpt het Teltonika-protocol: geldige frames ACK'en, corrupte frames afwijzen.</span></div></li>
+        <li><span class="dot ok"></span><div>Idempotentie: dubbele zendingen niet twee keer opslaan <span class="tag">test:dedupe · test:ingest-edge</span><span class="what">Als een tracker hetzelfde bericht twee keer stuurt (netwerkfout), komt er niet twee keer een punt in de database.</span></div></li>
+        <li><span class="dot wait"></span><div>Echte Teltonika FMC920 (IMEI …4708): <b>niet beschikbaar — in de garage</b><span class="tag">open</span><span class="what">Zodra het apparaat beschikbaar is: verbinden aan het lokale netwerk en de keten testen met echte data. Zeg het maar wanneer je klaar bent.</span></div></li>
+        <li><span class="dot wait"></span><div>Mobiele app op een echte telefoon (APK-download): <b>wacht op jou</b><span class="tag">open</span><span class="what">Je biedt aan je telefoon te koppelen voor de installatie — zeg wanneer je zover bent, dan plannen we de app-test.</span></div></li>
+      </ul>
+    </div>
+  </details>
+
+  <!-- ═══════════ 6. KAART, REGELS & MELDINGEN ═══════════ -->
+  <details data-status="ok" data-tags="kaart geofence regels meldingen taken jobs sse stream alert">
+    <summary>6 · Kaart, regels, meldingen &amp; taken <span class="badge b-ok">alles groen</span></summary>
+    <div class="body">
+      <div class="note"><b>In gewone taal:</b> werkt de live-kaart, gaan snelheids- en geofence-regels af, komen meldingen binnen en lopen de geplande taken (deadlines, locatiecontrole, opruiming) goed?</div>
+      <ul class="checks">
+        <li><span class="dot ok"></span><div><b>Nieuw:</b> meldingen-inbox 2.0 (feature 4.12) — 39 checks <span class="tag">test:notifications</span><span class="what">Filteren op ernst/voertuig/zoekterm, bulk "gelezen" en "archiveren", archief met zoekopdracht, en per-gebruiker voorkeuren (minimale ernst + stil-uren voor info). Ook nieuw: identieke meldingen binnen 10 min komen op één rij met een teller ("3×") in plaats van drie losse meldingen — getest via de echte regel-engine.</span></div></li>
+        <li><span class="dot ok"></span><div>Live-kaart: markers, geofences, dashboard-KPI's <span class="tag">test:map</span><span class="what">De kaart laadt, geofence-polygonen tekenen, het dashboard toont cijfers — zonder fouten in de browser.</span></div></li>
+        <li><span class="dot ok"></span><div>Regels-engine: actieve periodes, vensters, dagen — alle checks <span class="tag">test:rules</span><span class="what">Een regel "alleen ma-vr 08:00-18:00" gaat alleen daarbuiten af, niet in het weekend.</span></div></li>
+        <li><span class="dot ok"></span><div>Locatievalidatie-taken: auto moet om 08:00 op locatie zijn — 10 checks <span class="tag">test:task-validation</span><span class="what">De taak-controle merkt het op als een auto niet op de afgesproken plek staat, en meldt maar één keer.</span></div></li>
+        <li><span class="dot ok"></span><div>SSE-stream: live posities zonder eigenaar-lek — 7 checks <span class="tag">test:stream</span><span class="what">De live-verbinding stuurt nieuwe posities direct door en lekt geen interne velden.</span></div></li>
+        <li><span class="dot ok"></span><div>Background-jobs: deadlines, overdue-meldingen — 28 checks <span class="tag">test:jobs</span><span class="what">Taken die te laat zijn worden gemarkeerd en gemeld, en niet dubbel.</span></div></li>
+        <li><span class="dot ok"></span><div>Developer-pagina en console — 6 + alle checks <span class="tag">test:dev · test:dev-console</span><span class="what">De beheerderspagina toont servermetrics en voertuigt uitvoerlijk uit — met beveiliging.</span></div></li>
+      </ul>
+    </div>
+  </details>
+
+  <!-- ═══════════ 7. LOCATIES, UPLOADS & OVERIG ═══════════ -->
+  <details data-status="ok" data-tags="locaties csv import upload documenten selectsie modals mobiel">
+    <summary>7 · Locaties, uploads, rapporten &amp; interface <span class="badge b-ok">alles groen</span></summary>
+    <div class="body">
+      <div class="note"><b>In gewone taal:</b> import van adressenlijsten (CSV), foto's/documenten uploaden, rapporten exporteren, en of de interface op desktop én mobiel goed werkt.</div>
+      <ul class="checks">
+        <li><span class="dot ok"></span><div>Locaties: import, duplicaten, tijdelijke locaties — 59 checks <span class="tag">test:locations</span><span class="what">CSV-import herkent dubbele adressen, batch-import voegt toe, geldigheidsregels kloppen.</span></div></li>
+        <li><span class="dot ok"></span><div>Uploads: foto's/PDF's, te groot geweigerd, verwijderen — 13 checks <span class="tag">test:uploads</span><span class="what">Bestanden uploaden bij een voertuig, >10 MB wordt geweigerd, verwijderen werkt.</span></div></li>
+        <li><span class="dot ok"></span><div>Geschiedenisweergaven opslaan/herstellen — 10 checks <span class="tag">test:history</span><span class="what">Opgeslagen kaart-weergaven blijven bewaard en zijn weer weg te halen.</span></div></li>
+        <li><span class="dot ok"></span><div>Retentie: oude data opruimen, idempotent — 6 checks <span class="tag">test:retention</span><span class="what">Oude GPS-punten (>90 dagen) en afgeronde events worden verwijderd; twee keer draaien verwijdert niets extra.</span></div></li>
+        <li><span class="dot ok"></span><div>Selectie-logica (checkboxen, alles-selecteren) — 4 checks <span class="tag">test:selection</span><span class="what">Rij aankruisen, alle zichtbare aankruisen, weer uitzetten.</span></div></li>
+        <li><span class="dot ok"></span><div>Modals, mobiele drawer, trackers-UI, dev-console <span class="tag">test:modals · test:mobile · test:trackers-ui · test:dev-console</span><span class="what">Popups sluiten met X/Escape, mobiele menu-opent correct, geen browserfouten.</span></div></li>
+      </ul>
+    </div>
+  </details>
+
+  <!-- ═══════════ 8. PRESTATIES ═══════════ -->
+  <details data-status="ok" data-tags="load performance prestaties 70 apparaten snelheid">
+    <summary>8 · Prestaties onder belasting <span class="badge b-ok">alles groen</span></summary>
+    <div class="body">
+      <div class="note"><b>In gewone taal:</b> wat gebeurt er als tientallen trackers tegelijk data sturen? Doet de server het dan nog?</div>
+      <ul class="checks">
+        <li><span class="dot ok"></span><div>70 gelijktijdige TCP-sessies + reconnect + replay — alle checks <span class="tag">test:tcp-load</span><span class="what">Zeventig apparaten tegelijk krijgen allemaal een ACK; opnieuw verbinden en dubbele frames breken niets.</span></div></li>
+        <li><span class="dot ok"></span><div>10-secondenprofiel: 70 apparaten × 6 rondes = 420/420 records <span class="tag">test:load</span><span class="what">Een uur aan data in één minuut nagemaakt: alles komt aan, niets raakt kwijt, server blijft gezond.</span></div></li>
+      </ul>
+    </div>
+  </details>
+
+  <!-- ═══════════ 9. OPENSTAAND ═══════════ -->
+  <details open data-status="wait" data-tags="openstaand hardware fmc920 telefoon app rdw wacht">
+    <summary>9 · Nog te testen (wacht op spullen/jou) <span class="badge b-wait">2 open</span></summary>
+    <div class="body">
+      <div class="note"><b>In gewone taal:</b> twee dingen kunnen we alleen samen doen — het echte GPS-apparaat en de echte telefoon-app.</div>
+      <ul class="checks">
+        <li><span class="dot wait"></span><div><b>Teltonika FMC920 met echte data</b> — apparaat staat in de garage<span class="what">Testplan: aanzetten, koppelen aan het netwerk (of je telefoon als hotspot), en dan de keten volgen: apparaat → server → kaart. De gesimuleerde versie van deze test (test:teltonika) slaagt al; dit wordt de bevestiging met echte hardware.</span></div></li>
+        <li><span class="dot wait"></span><div><b>Mobiele app installeren op je telefoon</b> — jij biedt je telefoon aan<span class="what">Zodra je zover bent: APK downloaden via de app, installatie-flow doorlopen (API-key → enrolment → GPS delen). Ik geef je dan seintje met de stappen.</span></div></li>
+        <li><span class="dot info"></span><div><b>Kenteken → RDW-gegevens</b> (feature 4.13) — gepland, nog niet gebouwd<span class="what">Zie sectie 3. Onderdeel van de goedgekeurde feature-uitrol.</span></div></li>
+      </ul>
+    </div>
+  </details>
+
+  <!-- ═══════════ 10. CODE-KWALITEIT ═══════════ -->
+  <details data-status="ok" data-tags="audit code kwaliteit duplicaties beveiliging">
+    <summary>10 · Code-kwaliteit (audit) <span class="badge b-ok">32/32 fouten + 20/20 duplicaties verwerkt</span></summary>
+    <div class="body">
+      <div class="note"><b>In gewone taal:</b> de eerdere code-audit vond fouten en dubbele code — die zijn allemaal verwerkt.</div>
+      <ul class="checks">
+        <li><span class="dot ok"></span><div>32/32 audit-fouten gefikst (1× kritiek IDOR-lek, 9× middel, 22× klein) <span class="tag">docs/audits/2026-12-17-code-audit…md</span></div></li>
+        <li><span class="dot ok"></span><div>20/20 duplicaties geconsolideerd (gedeelde helpers, CRC, apiRequest-conversie) <span class="tag">branches fix/audit-* · refactor/duplicaties</span></div></li>
+        <li><span class="dot ok"></span><div>Test-drift T1–T5 afgehandeld + CI toegevoegd (.github/workflows/ci.yml)</div></li>
+      </ul>
+    </div>
+  </details>
+
+  <footer>
+    Gegenereerd 18-12-2026 · GPS Manager — autosab · ruwe resultaten: <code>npm run test:*</code> · documentatie: <code>docs/audits/2026-12-18-systeemcheck-rapport.md</code>
+  </footer>
+</div>
+
+<script>
+  // Filter: status-knoppen + zoekveld
+  const buttons = document.querySelectorAll('.toolbar button');
+  const items = document.querySelectorAll('details[data-status]');
+  const q = document.getElementById('q');
+  let filter = 'all';
+  function apply() {
+    const term = (q.value || '').toLowerCase().trim();
+    items.forEach((d) => {
+      const okStatus = filter === 'all' || d.dataset.status === filter;
+      const hay = (d.dataset.tags + ' ' + d.querySelector('summary').textContent).toLowerCase();
+      const okTerm = !term || hay.includes(term);
+      d.classList.toggle('hidden', !(okStatus && okTerm));
+      if (term && okTerm) d.open = true;
+    });
+  }
+  buttons.forEach((b) => b.addEventListener('click', () => {
+    buttons.forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    filter = b.dataset.filter;
+    apply();
+  }));
+  q.addEventListener('input', apply);
+</script>
+</body>
+</html>

@@ -6,25 +6,11 @@ const BASE = "http://localhost:3000";
 const TCP_HOST = "127.0.0.1";
 const TCP_PORT = 5027;
 
-// .env inlezen voor ADMIN_PASSWORD
-import { readFileSync } from "node:fs";
+// .env inlezen voor ADMIN_PASSWORD (gedeeld, D20)
 import net from "node:net";
-try {
-  const env = readFileSync(new URL("../.env", import.meta.url), "utf8");
-  for (const line of env.split(/\r?\n/)) {
-    const m = line.match(/^([A-Z_]+)="?(.*?)"?\s*$/);
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
-  }
-} catch {}
-
-function crc16(buf) {
-  let crc = 0xffff;
-  for (const byte of buf) {
-    crc ^= byte << 8;
-    for (let bit = 0; bit < 8; bit++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
-  }
-  return crc;
-}
+import { crc16 } from "../teltonika/crc16.mjs";
+import { loadEnv } from "./lib/env.mjs";
+loadEnv();
 
 function buildCodec8ERecord({ ts, lat, lon, speedKmh, sats, ignition }) {
   const parts = [];

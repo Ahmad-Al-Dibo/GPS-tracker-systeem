@@ -3,12 +3,15 @@
 // 15 min per IP+identifier, plus 20 per IP alleen) → 429. Zie lib/rate-limit.
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
+import { randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { loginSchema } from "@/lib/validation";
 import { createSession } from "@/lib/auth-session";
+import { createPendingToken } from "@/lib/two-fa";
 import { logger } from "@/lib/logger";
 import { logAudit } from "@/lib/audit";
 import { createRateLimiter } from "@/lib/rate-limit";
+import { clientIp } from "@/lib/client-ip";
 
 const WINDOW_MS = 15 * 60_000;
 const MAX_PER_IDENTIFIER = 5;
@@ -16,11 +19,9 @@ const MAX_PER_IP = 20;
 
 const limiter = createRateLimiter(WINDOW_MS);
 
-function clientIp(req: NextRequest): string {
-  const fwd = req.headers.get("x-forwarded-for");
-  if (fwd) return fwd.split(",")[0]!.trim();
-  return req.headers.get("x-real-ip") ?? "unknown";
-}
+// Eén echte bcrypt-hash van een willekeurige waarde voor tijdsnormalisatie
+// bij onbekende gebruikers (enumeratie-fix).
+const DUMMY_HASH = bcrypt.hashSync(randomBytes(16).toString("hex"), 10);
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
@@ -45,7 +46,12 @@ export async function POST(req: NextRequest) {
   const user = await prisma.user.findFirst({
     where: { OR: [{ email: identifier }, { username: identifier }] },
   });
-  const valid = user ? await bcrypt.compare(password, user.passwordHash) : false;
+  // Altijd bcrypt vergelijken — ook bij een onbekende gebruiker (tegen een
+  // dummy-hash) zodat het tijdsverschil geen gebruikers-enumeratie mogelijk
+  // maakt (CODE-REVIEW #14). De dummy is één echte hash van een willekeurige
+  // waarde, berekend bij het laden van de module.
+  const valid =
+    (await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH)) && !!user;
 
   if (!user || !valid) {
     limiter.record(idKey);
@@ -61,6 +67,18 @@ export async function POST(req: NextRequest) {
 
   limiter.clear(idKey);
   limiter.clear(ipKey);
+
+  // ── Twee-factor (TOTP) ──
+  // Wachtwoord klopt, maar als2FA aan staat krijgt de client géén sessie:
+  // alleen een pending-token (10 min geldig, getekend met de bcrypt-hash →
+  // niet zelf te forgeren). De sessie komt pas ná een geldige code via
+  // /api/auth/2fa/verify.
+  if (user.totpEnabled) {
+    const token = createPendingToken(user.id, user.passwordHash);
+    logger.info("login: 2FA required", { ip, userId: user.id });
+    await logAudit(user.id, "auth.login_2fa_pending", "user", user.id, { ip });
+    return NextResponse.json({ requires2FA: true, token });
+  }
 
   await createSession(user.id);
   logger.info("login succeeded", { ip, userId: user.id });

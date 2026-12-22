@@ -3,15 +3,9 @@
 //  - Afgeronde events weg, OPEN events blijven
 //  - Idempotent (2e draai verwijdert niets)
 //  - Devices/voertuigen blijven bestaan
-import { readFileSync } from "node:fs";
 import { PrismaClient } from "@prisma/client";
-try {
-  const env = readFileSync(new URL("../.env", import.meta.url), "utf8");
-  for (const line of env.split(/\r?\n/)) {
-    const m = line.match(/^([A-Z_]+)="?(.*?)"?\s*$/);
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
-  }
-} catch {}
+import { loadEnv } from "./lib/env.mjs";
+loadEnv(); // gedeelde .env-lader (D20)
 
 const prisma = new PrismaClient();
 let failures = 0;
